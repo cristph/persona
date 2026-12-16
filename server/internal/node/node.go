@@ -639,7 +639,7 @@ func (n *Node) methods() *Methods {
 		for _, bind := range nodeBindings {
 			bind(n, &n.rpcMethods)
 		}
-		BindSession(&n.rpcMethods, assistantwire.DeviceAssistantCodexTitle, func(ctx context.Context, a Admission, p nodekit.CodexTitleParams) (any, error) {
+		BindSession(&n.rpcMethods, assistantwire.DeviceAssistantCodexTitle, func(ctx context.Context, a Admission, p nodeproto.CodexTitleParams) (any, error) {
 			return ok(n.codexAssistantTitle(a.SessionID()).Set(ctx, p.Title))
 		})
 		BindSession(&n.rpcMethods, "session.side_promote", func(ctx context.Context, a Admission, _ struct{}) (map[string]string, error) {

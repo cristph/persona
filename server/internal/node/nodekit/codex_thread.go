@@ -7,13 +7,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
-// CodexError is an app-server JSON-RPC failure.
-type CodexError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
+// CodexError adds the app-server diagnostic to the wire error.
+type CodexError nodeproto.CodexError
 
 func (e *CodexError) Error() string { return fmt.Sprintf("codex: %s (%d)", e.Message, e.Code) }
 
@@ -32,11 +31,6 @@ func IsCodexArchivedError(err error) bool {
 		strings.Contains(msg, "is archived") ||
 		strings.Contains(msg, "thread archived") ||
 		strings.Contains(msg, "session archived")
-}
-
-// CodexTitleParams carries only a name. Session admission supplies the target.
-type CodexTitleParams struct {
-	Title string `json:"title"`
 }
 
 // CodexThreadTitle belongs to one live app-server connection. A scoped Persona session ID
