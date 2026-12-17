@@ -9570,7 +9570,8 @@ A node can include `codex_title: true` in its `assistant.send` reply while the o
 connection holds a newly created Assistant thread (#33602). On a successful start, the manager
 can then call `session.name_codex_assistant` with `{session_id, title}` in the background.
 The node uses the admitted session's native thread ID for `thread/read` without turns and
-`thread/name/set`. A reply of `{ok: true}` includes a skipped update when the creating connection
+`thread/name/set`. After the read it rechecks the creating connection and any supplied route lease before writing.
+A reply of `{ok: true}` includes a skipped update when the creating connection
 is gone or the current name differs from the last name it wrote (initially empty). The manager
 skips the call when the flag is absent. Neither side needs an upgrade in lockstep.
 

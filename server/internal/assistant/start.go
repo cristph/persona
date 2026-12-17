@@ -875,7 +875,7 @@ func (s *Service) startUserWith(ctx context.Context, p StartParams, start func(c
 	}
 	if !p.Untitled {
 		if sess.Agent == "codex" && !p.Main && (p.Origin == "" || p.Origin == OriginUser) && p.GuestTools == nil {
-			space := p.Space
+			space := runSpace(sess)
 			text, _ := titleMessageExcerpts(p.Text, 0)
 			native := s.agentNaming().NewCodexTitle(sess, text, len(p.Images) > 0, p.Public, func() bool { return s.cachedSpaceBlocked(space) })
 			s.insertTitle(context.Background(), sess.SessionID, &convTitle{MachineID: sess.MachineID, By: titlePending, Started: time.Now().UTC(), codex: native})
@@ -2199,9 +2199,8 @@ func (s *Service) isTaskConversation(ctx context.Context, machine, sid string) b
 }
 
 // Rename is assistant.rename: the user renames conversation p.SessionID in the app ({title?, tab_name?}). The main
-// conversation has no title to change; a Codex one keeps the assistant's title (its tab is still renamed). The node
-// renames; a new title is the user's from now on. An extension's (p.Extension, as the hub's auth found it) is only a
-// hint (titleHinted): the hub still names a conversation it started, as it names the others.
+// conversation has no title to change. A new Codex chat follows the saved title through titleSet, with tab
+// changes handled separately. A user's title sticks. An extension's title is only a hint (titleHinted).
 // An active direction updates its canonical name instead, preserving the ordinary title.
 func (s *Service) Rename(ctx context.Context, p RenameParams) (json.RawMessage, error) {
 	params := p.Params

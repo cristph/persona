@@ -571,7 +571,7 @@ func (n *Node) codexAssistantTitle(id string) *nodekit.CodexThreadTitle {
 	n.mu.Lock()
 	p := n.processes.Session(id)
 	n.mu.Unlock()
-	if p == nil || p.cx == nil {
+	if p == nil || p.cx == nil || p.stopped.Load() {
 		return nil
 	}
 	p.cx.mu.Lock()

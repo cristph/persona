@@ -6,6 +6,10 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 func TestCodexThreadTitle(t *testing.T) {
@@ -39,9 +43,12 @@ func TestCodexThreadTitle(t *testing.T) {
 			return nil
 		}
 	})
+	write := func(s string) error {
+		return NameCodexThread(t.Context(), "scoped", s, func(string) *CodexThreadTitle { return title }, t.Context().Err)
+	}
 	set := func(s string) {
 		t.Helper()
-		if err := title.Set(t.Context(), s); err != nil {
+		if err := write(s); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,7 +59,7 @@ func TestCodexThreadTitle(t *testing.T) {
 	name = ""
 	for _, method := range []string{"thread/read", "thread/name/set"} {
 		reject = method
-		if title.Set(t.Context(), "Unconfirmed") == nil {
+		if write("Unconfirmed") == nil {
 			t.Fatalf("%s failure lost", method)
 		}
 	}
@@ -68,8 +75,48 @@ func TestCodexThreadTitle(t *testing.T) {
 }
 
 func TestCodexThreadTitleWithoutCreatingConnection(t *testing.T) {
-	var title *CodexThreadTitle
-	if err := title.Set(t.Context(), "Late update"); err != nil {
+	absent := func(string) *CodexThreadTitle { return nil }
+	if err := NameCodexThread(t.Context(), "resumed", "Late update", absent, t.Context().Err); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCodexTitleChecksRouteAfterRead(t *testing.T) {
+	for _, change := range []string{"route", "connection"} {
+		t.Run(change, func(t *testing.T) {
+			const id = "scoped"
+			var routes sessionexec.Routes
+			admission, err := routes.Admit(id, proto.SessionRouteRef{}, "manager:1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var active *CodexThreadTitle
+			lookup := func(session string) *CodexThreadTitle {
+				if session != id {
+					t.Fatalf("lookup for %q, want %q", session, id)
+				}
+				return active
+			}
+			active = NewCodexThreadTitle("native", func(_ context.Context, method string, params, out any) error {
+				if method != "thread/read" || params.(map[string]any)["threadId"] != "native" {
+					t.Fatalf("unexpected %s %v", method, params)
+				}
+				if change == "route" {
+					routes.Advance(id, proto.SessionRouteRef{}, "manager:2")
+				} else {
+					active = nil
+				}
+				return json.Unmarshal([]byte(`{"thread":{"id":"native"}}`), out)
+			})
+			err = NameCodexThread(t.Context(), id, "Late title", lookup, admission.Check)
+			var stale *rpc.Error
+			if change == "connection" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("retired connection: %v", err)
+				}
+			} else if !errors.As(err, &stale) || stale.Code != proto.CodeStaleRoute {
+				t.Fatalf("retired route: %v", err)
+			}
+		})
 	}
 }

@@ -507,7 +507,7 @@ func (s *Service) startTaskConversation(ctx context.Context, t schedule.Task, te
 	}
 	// A briefing can create its native thread before sending any input.
 	if sess.Agent == "codex" {
-		s.agentNaming().NameCodexTask(sess, t.Label(), t.Title != "", s.cachedSpaceBlocked(t.Space))
+		s.agentNaming().NameCodexTask(sess, t.Label(), t.Title != "", s.cachedSpaceBlocked(runSpace(sess)))
 	}
 	return s.seedTaskConversationPick(ctx, sess, t, ex), nil
 }

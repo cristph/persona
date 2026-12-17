@@ -25,7 +25,9 @@
 - A Codex preview can begin with the live snapshot even after a thread has a useful name (#33602).
   Check `thread.name` through `thread/read` and `thread/list`. A scoped Persona session ID can differ from
   the native thread ID. Use the creating connection and read the current name before writing, since
-  someone may already have renamed the thread in another client.
+  someone may already have renamed the thread in another client. Recheck session ownership after the read.
+  A task can start in a restricted subfolder with no explicit space. Use `runSpace` on the started session
+  before sharing a task label.
 
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,

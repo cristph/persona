@@ -3081,8 +3081,9 @@ Requested: "Generate titles after starting new chats; standardize as ‘MMDD | T
   The manager never edits transcript files.
 - **New Codex conversations** (#33602). People who also use Codex Desktop can find Assistant chats by name.
   The main chat is `Persona`. A scheduled run uses the task label even if it opens an empty thread first.
-  An ordinary conversation starts with a short topic from the first request and follows the title saved by
-  Assistant, including early refinements. A restricted or unknown space gets the generic name `Persona`.
+  A user-initiated chat starts with a short topic from the first request and follows the title saved by
+  Assistant, including early refinements. A restricted or unknown space gets the generic name `Persona`,
+  including when a task runs in a subfolder of that space. Channel-initiated chats are excluded.
   The manager sends names in the background with no extra model call. Only the connection that created
   the thread can set its name. It first checks that the native name is empty or still matches its own last
   write. A different name in Codex stops the update. Older nodes, resumed threads and history are left alone.

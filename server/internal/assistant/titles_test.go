@@ -42,10 +42,7 @@ func TestMakeTitle(t *testing.T) {
 	ctx := context.Background()
 	first, reply := "搜索的时候搜索框和顶栏叠在一起了，帮我看看", "是 safeAreaBar 和搜索框抽屉一起用导致的……"
 	model := func(replies ...string) (*Service, *fakeHub) {
-		f := newFakeHub()
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
-		f.replies = replies
-		return newTestService(t, f), f
+		return titleService(t, replies)
 	}
 
 	s, f := model("修复 | 搜索框和顶栏重叠")
@@ -349,15 +346,18 @@ func TestCodexConversationTitles(t *testing.T) {
 	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "<persona-context>live snapshot</persona-context>\n" + searchAsk},
 		proto.Item{Role: "assistant", Kind: proto.KindText, Text: searchReply})
 	s.titleAfterTurn(t.Context(), sess.MachineID, sess.SessionID)
-	s.agentNaming().NamingPasses().Wait()
 	task := schedule.Task{ID: "daily", Title: "Morning brief / daily news"}
-	if _, err := s.startTaskConversation(t.Context(), task, "", schedule.TaskExecution{MachineID: "server", Launcher: "codex", LegacyCompatible: true}, ""); err != nil {
-		t.Fatal(err)
-	}
 	s.titleSet("server", "historical", "Existing conversation", titleByUser)
+	for _, cwd := range []string{"", "/home/test/.persona/health/reports"} {
+		s.agentNaming().NamingPasses().Wait()
+		ex := schedule.TaskExecution{MachineID: "server", Launcher: "codex", LegacyCompatible: true, Cwd: cwd}
+		if _, err := s.startTaskConversation(t.Context(), task, "", ex, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s.agentNaming().NamingPasses().Wait()
 	titles, _ := s.conversationTitles()
-	if !slices.Equal(names, []string{titleTopic(searchAsk), titles[sess.SessionID].title, task.Title}) || !strings.HasSuffix(names[1], searchTitle) {
+	if !slices.Equal(names, []string{titleTopic(searchAsk), titles[sess.SessionID].title, task.Title, "Persona"}) || !strings.HasSuffix(names[1], searchTitle) {
 		t.Fatalf("unexpected names: %q", names)
 	}
 }

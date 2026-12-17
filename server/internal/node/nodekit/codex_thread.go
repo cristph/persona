@@ -46,8 +46,10 @@ func NewCodexThreadTitle(raw string, call func(context.Context, string, any, any
 	return &CodexThreadTitle{raw: raw, call: call}
 }
 
-// Set serializes only naming. The reader and turn delivery stay free while Codex answers.
-func (t *CodexThreadTitle) Set(ctx context.Context, title string) error {
+// NameCodexThread serializes only naming on the creating connection. The reader and turn delivery
+// stay free while Codex answers. Lookup uses the admitted session ID, never the native thread ID.
+func NameCodexThread(ctx context.Context, id, title string, lookup func(string) *CodexThreadTitle, check func() error) error {
+	t := lookup(id)
 	if t == nil || t.raw == "" {
 		return nil
 	}
@@ -70,6 +72,13 @@ func (t *CodexThreadTitle) Set(ctx context.Context, title string) error {
 	}
 	if res.Thread.ID != t.raw || res.Thread.Name != t.last || res.Thread.Name == title {
 		return nil // do not overwrite an existing name or a later edit in a different client
+	}
+	// The original session or its route may have been replaced while waiting for the read.
+	if lookup(id) != t {
+		return context.Canceled
+	}
+	if err := check(); err != nil {
+		return err
 	}
 	if err := t.call(ctx, "thread/name/set", map[string]any{"threadId": t.raw, "name": title}, nil); err != nil {
 		return err
