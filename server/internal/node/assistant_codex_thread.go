@@ -569,7 +569,7 @@ func (p *assistantProc) refreshIdleCodexTasks(ctx context.Context, requireObserv
 // Only the creating connection of an adopted Codex thread owns its raw ID and last acknowledged name.
 func (n *Node) codexAssistantTitle(id string) *nodekit.CodexThreadTitle {
 	n.mu.Lock()
-	p := n.procs[id]
+	p := n.processes.Session(id)
 	n.mu.Unlock()
 	if p == nil || p.cx == nil {
 		return nil
