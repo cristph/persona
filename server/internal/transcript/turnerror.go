@@ -137,6 +137,15 @@ func (m *Meta) TurnSucceeded() bool {
 	return !m.Codex && m.TurnClosed && m.turnSucceeded && m.TurnError == ""
 }
 
+// ClaudeTurnHasProgress requires text or a tool call in the current open turn.
+// Escape can still return the prompt to the input box after thinking alone.
+// A partial line could already belong to the next turn.
+func (f *File) ClaudeTurnHasProgress() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.partial) == 0 && !f.meta.Codex && f.meta.TurnOpen && f.meta.turnProgress && f.meta.TurnError == ""
+}
+
 func (m *Meta) clearTurnError() {
 	m.TurnError, m.TurnErrorKind, m.TurnErrorResetsAt = "", "", time.Time{}
 	m.TurnErrorCode = ""

@@ -197,6 +197,32 @@ func TestClaudeTurnSucceededEvidence(t *testing.T) {
 	}
 }
 
+func TestClaudeTurnHasProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		tail  string
+		want  bool
+	}{
+		{"thinking only", []string{thinkingLine}, "", false},
+		{"thinking then text", []string{thinkingLine, replyLine}, "", true},
+		{"closed", []string{replyLine, turnEndLine}, "", false},
+		{"new prompt", []string{replyLine, prompt("u2", "go")}, "", false},
+		{"incomplete record", []string{replyLine}, `{"type":"user"`, false},
+		{"error after text", []string{replyLine, apiErrorLine(t, "e", "API Error: 529 Overloaded", nil)}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFile(writeFile(t, t.TempDir(), append([]string{prompt("u", "start")}, tc.lines...), tc.tail))
+			if _, err := f.Refresh(); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.ClaudeTurnHasProgress(); got != tc.want {
+				t.Fatalf("ClaudeTurnHasProgress = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTailSettleReplaysVisibleTurnOutcome(t *testing.T) {
 	const failure = "API Error: 529 Overloaded"
 	bEnd := strings.Replace(strings.Replace(turnEndLine, `"uuid":"d"`, `"uuid":"db"`, 1), `"parentUuid":"x"`, `"parentUuid":"b"`, 1)
