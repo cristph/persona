@@ -5934,8 +5934,9 @@ becomes the next turn).
 - **Protecting drafts**: before clearing, the node checks the same session, pane and latest unanswered line,
   reads the resting terminal again and compares visible rows, including whitespace and paste numbers. Only
   plausible wrapping at the terminal width can replace a line break or separating space. A terminal cannot
-  distinguish edits rendered identically. A collapsed paste needs an earlier matching observation because its
-  label hides the contents. Ambiguous or edited drafts keep the existing `input_draft` refusal. The send
+  distinguish edits rendered identically. A collapsed paste can be recognized in the background, but its
+  label cannot prove the contents even if it stays unchanged across checks. Keep these and other ambiguous
+  or edited drafts in place and return `input_draft`. The send
   must see an empty box after clearing before it types.
 
 ### File preview

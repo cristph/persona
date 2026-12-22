@@ -372,7 +372,6 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 			return n.unreadScreen(pane, errors.New("cannot verify empty input after withdrawal"))
 		}
 		if code == "" {
-			n.withdraws.cleared(opts.lockedSession)
 			n.logf("session %s: emptied Claude's input box of the words it took back, before a send", opts.lockedSession)
 		}
 	}

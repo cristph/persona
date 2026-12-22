@@ -18,6 +18,17 @@ func TestWithdrawnDraftCaptures(t *testing.T) {
 	}
 }
 
+func TestWithdrawnDraftRejectsBreakInsideShortWord(t *testing.T) {
+	// Claude moved "the" to the next row. A manual newline after "th" puts the
+	// break at the right edge too, but the draft now differs from the prompt.
+	shown := strings.ReplaceAll(fixture(t, "claude-2.1.312-wrapped-162.ansi"), "\r", "")
+	edited := strings.Replace(shown, "behaviour\n  the same", "behaviour th\n  e same", 1)
+	raw := strings.TrimSpace(strings.Repeat("please refactor the module and keep behaviour the same ", 4))
+	if _, ok := WithdrawnDraft(edited, raw); ok {
+		t.Fatal("treated a newline inside a short word as a terminal wrap")
+	}
+}
+
 func TestWithdrawnDraft(t *testing.T) {
 	const paste = "\n\n<pasted_content id=\"a1\">\nfirst\nsecond\n</pasted_content id=\"a1\">\n"
 	const cursor = "\x1b[7m \x1b[0m"
@@ -31,7 +42,10 @@ func TestWithdrawnDraft(t *testing.T) {
 		{"blank line", "one\n\n  two", "one\n\ntwo", true},
 		{"indentation", "one\n    two", "one\n  two", true},
 		{"wide wrap", "春夏秋冬春夏秋\n  冬", "春夏秋冬春夏秋冬", true},
+		{"wide wrap after words", "note: 春夏秋冬\n  春", "note: 春夏秋冬春", true},
 		{"wrap in a word", "abcdefghijklmn\n  op", "abcdefghijklmnop", true},
+		{"long word after words", "look abcdefghi\n  jklmnop", "look abcdefghijklmnop", true},
+		{"short word split at edge", "hello world te\n  st", "hello world test", false},
 		{"wrap between words", "hello world\n  again", "hello world again", true},
 		{"extra space", "blue  sky", "blue sky", false},
 		{"missing space", "bluesky", "blue sky", false},

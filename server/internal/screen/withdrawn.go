@@ -3,6 +3,7 @@ package screen
 import (
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -133,11 +134,29 @@ func withdrawnWraps(rows []string, raw, shown string) bool {
 				return false
 			}
 			raw = rest
-		} else if ansi.StringWidth(row)+ansi.StringWidth(string(firstRune(next))) <= cols {
+		} else if ansi.StringWidth(row)+ansi.StringWidth(string(firstRune(next))) <= cols || splitsShortWord(row, raw, cols) {
 			return false
 		}
 	}
 	return false
+}
+
+// Claude moves an ASCII word that fits on a fresh row as a unit. A break inside
+// it is an edit even at the right edge. Wide characters can wrap individually.
+func splitsShortWord(row, rest string, cols int) bool {
+	prefix := row[strings.LastIndexByte(row, ' ')+1:]
+	if end := strings.IndexAny(rest, " \n"); end >= 0 {
+		rest = rest[:end]
+	}
+	if prefix == "" || len(prefix)+len(rest) > cols {
+		return false
+	}
+	for _, r := range prefix + rest {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
 }
 
 // WithdrawnBoxHolds says the input box's text (Input.Text) could be the message raw, as its transcript line has it,

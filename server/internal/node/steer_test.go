@@ -184,6 +184,8 @@ func TestSteerAssistantRuntime(t *testing.T) {
 	}
 }
 
+const steerQueued = `{"type":"queue-operation","operation":"enqueue","content":"next"}`
+
 type steerHost struct {
 	screenHost
 	t       *testing.T
@@ -203,8 +205,12 @@ func (h *steerHost) SendKeys(_ context.Context, _ host.PaneRef, keys ...string) 
 	return nil
 }
 func (h *steerHost) Prompt(_ context.Context, _ host.PaneRef, text string) error {
-	if len(h.actions) == 0 && h.path != "" {
-		appendEchoTestLine(h.t, h.path, `{"type":"queue-operation","operation":"enqueue","content":"next"}`)
+	if h.path != "" {
+		line := steerQueued
+		if len(h.actions) > 0 {
+			line = userLine("u2", time.Now(), text)
+		}
+		appendEchoTestLine(h.t, h.path, line)
 	}
 	h.actions = append(h.actions, text)
 	return nil
@@ -222,6 +228,7 @@ func TestSteerClaudeAgent(t *testing.T) {
 		want           []string
 	}{
 		{"steer", reply, true, false, steered},
+		{"old matching queue entry", reply + "\n" + steerQueued, true, false, steered},
 		{"tool", usageAgentCall("a", "call"), true, false, steered},
 		{"unanswered", "", true, false, sent},
 		{"thinking", thinking, true, false, sent},
@@ -252,9 +259,19 @@ func TestSteerClaudeAgent(t *testing.T) {
 	}
 	t.Run("outside", func(t *testing.T) {
 		env := newOwnerTmuxTestNode(t, "busy", empty, empty, false, false)
-		appendEchoTestLine(t, env.transcript, userLine("u2", time.Now(), "start"))
+		if !env.n.canSteerClaude(sidA) {
+			t.Fatal("expected an open turn with a reply before the screen check")
+		}
+		env.pane.unconfirmed = "new unanswered prompt" // arrives while checking the screen
 		if err := env.n.steerOutside(t.Context(), sidA); err != nil || env.pane.writeCount() != 0 {
-			t.Fatalf("outside steer: %v, keys %v", err, env.pane.sentKeys())
+			t.Errorf("outside steer: %v, keys %v", err, env.pane.sentKeys())
+		}
+		env.pane.confirmRead = func(text string) {
+			appendEchoTestLine(t, env.transcript, `{"type":"queue-operation","operation":"enqueue","content":"`+text+`"}`)
+		}
+		res, err := request(t, env.n, "session.send", map[string]any{"session_id": sidA, "text": "!next", "owner_input": true, "steer": true})
+		if err != nil || res["queued"] != true || len(env.pane.sentKeys()) != 0 {
+			t.Fatalf("outside queue: %v, err %v, keys %v", res, err, env.pane.sentKeys())
 		}
 	})
 }

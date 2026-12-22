@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"testing"
@@ -17,22 +18,28 @@ const withdrawID = "0d000000-0000-4000-8000-000000024231"
 
 type withdrawSim struct {
 	bareHost
-	agent    string // "claude", "codex"
-	status   string // the host's agent_status
-	title    string // the terminal title, with Claude's mark (✳ resting, ◐ working)
-	workLine bool   // Claude's work line above the box ("✻ Thinking… (…)")
-	escHint  bool   // "esc to interrupt" under the box
-	box      string // the input box
-	sent     []string
+	agent            string // "claude", "codex"
+	status           string // the host's agent_status
+	title            string // the terminal title, with Claude's mark (✳ resting, ◐ working)
+	workLine         bool   // Claude's work line above the box ("✻ Thinking… (…)")
+	escHint          bool   // "esc to interrupt" under the box
+	box              string // the input box
+	sent             []string
+	unreadAfterClear bool
 }
 
 func newWithdrawSim(box string) *withdrawSim {
 	return &withdrawSim{bareHost: bareHost{kind: host.Herdr}, agent: "claude", status: proto.StatusIdle, title: "✳ Weather app", box: box}
 }
 
-func (s *withdrawSim) screen(ansi bool) string {
+func (s *withdrawSim) Read(_ context.Context, _ host.PaneRef, o host.ReadOpts) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unreadAfterClear && len(s.keys) > 0 {
+		return "", nil
+	}
 	rule := simLine
-	if ansi {
+	if o.ANSI {
 		rule = "\x1b[38;2;136;136;136m" + simLine + "\x1b[0m"
 	}
 	rows := []string{"❯ 一", "● 答一", ""}
@@ -44,7 +51,7 @@ func (s *withdrawSim) screen(ansi bool) string {
 	if s.escHint {
 		foot += " · esc to interrupt"
 	}
-	return strings.Join(append(rows, rule, foot), "\n")
+	return strings.Join(append(rows, rule, foot), "\n"), nil
 }
 
 func (s *withdrawSim) pressed() string {
@@ -65,12 +72,6 @@ func (s *withdrawSim) Agent(context.Context, host.PaneRef) (*host.Agent, error) 
 	return &host.Agent{Agent: s.agent, AgentStatus: s.status, RawTitle: s.title, PaneID: "w1:p1"}, nil
 }
 
-func (s *withdrawSim) Read(_ context.Context, _ host.PaneRef, o host.ReadOpts) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.screen(o.ANSI), nil
-}
-
 func (s *withdrawSim) SendKeys(_ context.Context, _ host.PaneRef, keys ...string) error {
 	s.set(func(s *withdrawSim) {
 		for _, k := range keys {
@@ -88,8 +89,7 @@ func (s *withdrawSim) Prompt(_ context.Context, _ host.PaneRef, text string) err
 	return nil
 }
 
-// withdrawLines: an answered message, then "按这个做" sent at `at` with its attachments under it and nothing else
-// (what a withdrawn turn and a just-started one both leave), then `more`.
+// An answered prompt, then an open turn with only its attachments.
 func withdrawLines(at time.Time, more ...string) []string {
 	ts := func(d time.Duration) string { return at.Add(d).UTC().Format(time.RFC3339Nano) }
 	return append([]string{
@@ -125,22 +125,27 @@ func TestWithdrawnWhenTranscriptAndTerminalSaySo(t *testing.T) {
 	sim := newWithdrawSim("按这个做")
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
 	n.echoes.expect(echoRecord{SessionID: withdrawID, ClientMsgID: "cid-1", Text: "按这个做", SentAt: at, Line: "u2", In: echoInTranscript})
-	if !n.lookOnce(withdrawID, "w1:p1") || !n.isWithdrawn(t, "u2") {
-		t.Fatal("not marked withdrawn")
+	if !n.lookOnce(withdrawID, "w1:p1") || !n.isWithdrawn(t, "u2") || !n.withdraws.covers(withdrawID, at) {
+		t.Fatal("missing withdrawal")
 	}
-	if r, _ := n.echoes.record(withdrawID, "cid-1"); r.Withdrawn.IsZero() {
-		t.Fatal("the send's record does not say withdrawn: the hub would keep it as delivered")
+	if r, _ := n.echoes.record(withdrawID, "cid-1"); r.Withdrawn.IsZero() || sim.pressed() != "" {
+		t.Fatal("expected an echo without keystrokes")
 	}
-	if !n.withdraws.covers(withdrawID, at) {
-		t.Fatal("the open turn is not covered by the verdict")
+	// A lost readback cannot authorize clearing another copy on retry.
+	defer n.execution().Writes().Take(withdrawID)()
+	opts := sendOpts{lockedSession: withdrawID}
+	check := func() error { return n.checkPaneReady(t.Context(), "w1:p1", "claude", opts) }
+	sim.unreadAfterClear = true
+	if check() == nil || sim.box != "" {
+		t.Fatal("send must wait for a verified empty input")
 	}
-	if got := sim.pressed(); got != "" {
-		t.Fatalf("the node pressed %q in the terminal while judging", got)
+	sim.unreadAfterClear, sim.box = false, "按这个做"
+	if rewindCode(t, check()) != "input_draft" || sim.pressed() != "ctrl+k ctrl+u" {
+		t.Fatal("cleared twice")
 	}
 }
 
-// The status: a Claude its host calls idle with a fresh open turn is working until the terminal is looked at; the look
-// starts from the status itself, and once it decides, the turn is over (no "Thinking" for a turn Claude took back).
+// The turn stays open until a status check confirms a withdrawal.
 func TestWithdrawnTurnIsOverForTheStatus(t *testing.T) {
 	at := time.Now().Add(-2 * time.Second)
 	sim := newWithdrawSim("按这个做")
@@ -191,8 +196,7 @@ func TestNotWithdrawn(t *testing.T) {
 			}
 			n, _ := withdrawNode(t, sim, c.lines)
 			if c.hold {
-				unlock := n.execution().Writes().Take(withdrawID)
-				defer unlock()
+				defer n.execution().Writes().Take(withdrawID)()
 			}
 			if decided := n.lookOnce(withdrawID, "w1:p1"); decided == c.again {
 				t.Fatalf("look decided %v, want %v", decided, !c.again)
@@ -202,11 +206,8 @@ func TestNotWithdrawn(t *testing.T) {
 					t.Fatalf("%s marked withdrawn", line)
 				}
 			}
-			if n.withdraws.covers(withdrawID, at) {
-				t.Fatal("a verdict was kept")
-			}
-			if got := sim.pressed(); got != "" {
-				t.Fatalf("pressed %q", got)
+			if n.withdraws.covers(withdrawID, at) || sim.pressed() != "" {
+				t.Fatal("unexpected withdrawal or keystrokes")
 			}
 		})
 	}
@@ -219,29 +220,20 @@ func TestWithdrawnOnlyForClaude(t *testing.T) {
 	sim.agent = "codex"
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
 	a := n.agents[withdrawID]
-	if got := n.claudeStatus(withdrawID, a, time.Now()); got != a.AgentStatus {
-		t.Fatalf("codex status %q", got)
-	}
-	if !n.withdraws.first(withdrawID, at) || n.withdraws.covers(withdrawID, at) {
-		t.Fatal("a Codex session was looked at")
-	}
-	if got := sim.pressed(); got != "" {
-		t.Fatalf("pressed %q", got)
+	if n.claudeStatus(withdrawID, a, time.Now()) != a.AgentStatus || !n.withdraws.first(withdrawID, at) ||
+		n.withdraws.covers(withdrawID, at) || sim.pressed() != "" {
+		t.Fatal("a Codex session was touched")
 	}
 }
 
-// A node that started again gets the send's record back from the hub (session.echoes) with its verdict: the message is
-// marked again from it, without looking at a box someone may have emptied since.
+// Restore the verdict after restart, but require fresh evidence before clearing.
 func TestWithdrawnRecordAfterRestart(t *testing.T) {
 	at := time.Now().Add(-2 * time.Second)
 	sim := newWithdrawSim("")
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
 	n.echoes.expect(echoRecord{SessionID: withdrawID, ClientMsgID: "cid-1", Text: "按这个做", SentAt: at, Line: "u2", In: echoInTranscript, Withdrawn: at.Add(time.Second)})
-	if !n.lookOnce(withdrawID, "w1:p1") || !n.isWithdrawn(t, "u2") {
-		t.Fatal("the recorded verdict was not applied")
-	}
-	if w := n.withdraws.latest(withdrawID); w.pane != "" || sim.pressed() != "" {
-		t.Fatal("recorded verdict authorized keys")
+	if !n.lookOnce(withdrawID, "w1:p1") || !n.isWithdrawn(t, "u2") || n.withdraws.latest(withdrawID).pane != "" || sim.pressed() != "" {
+		t.Fatal("expected a restored verdict without pane access")
 	}
 	sim.box = "按这个做"
 	defer n.execution().Writes().Take(withdrawID)()
@@ -259,7 +251,7 @@ func TestSendAfterWithdrawnEmptiesTheBox(t *testing.T) {
 		{"one row", "go", "go", "", "ctrl+k ctrl+u"},
 		{"wrapped", wide + "end", wide + "\nend", "", "ctrl+c"},
 		{"multiline", "blue\nsky", "blue\nsky", "", "ctrl+c"},
-		{"paste", paste, "[Pasted text #2]", "", "ctrl+c"},
+		{"paste replaced before first look", paste, "[Pasted text #3]", "", ""},
 		{"paste changed", paste, "[Pasted text #2]", "[Pasted text #3]", ""},
 		{"unseen paste", paste, "[Pasted text #2]", "", ""},
 		{"edited", "go", "go", "go now", ""},
@@ -282,9 +274,6 @@ func TestSendAfterWithdrawnEmptiesTheBox(t *testing.T) {
 			if observe && (!n.lookOnce(withdrawID, "w1:p1") || !n.isWithdrawn(t, "u2")) {
 				t.Fatal("no verdict")
 			}
-			if tc.edit != "" {
-				sim.box = tc.edit
-			}
 			switch tc.name {
 			case "working":
 				sim.workLine, sim.escHint = true, true
@@ -294,6 +283,8 @@ func TestSendAfterWithdrawnEmptiesTheBox(t *testing.T) {
 				appendEchoTestLine(t, path, userLine("u3", time.Now(), "go"))
 			case "rebound":
 				delete(n.agents, withdrawID)
+			default:
+				sim.box = cmp.Or(tc.edit, sim.box)
 			}
 			var opts sendOpts
 			if tc.name != "unlocked" {
@@ -328,17 +319,15 @@ func TestWithdrawnOnSend(t *testing.T) {
 			n, _ := withdrawNode(t, sim, withdrawLines(at))
 			n.echoes.expect(echoRecord{SessionID: withdrawID, ClientMsgID: "cid", Text: "按这个做", SentAt: at, Line: "u2", In: echoInTranscript})
 			n.withdraws.first(withdrawID, at)
-			next := "next"
+			next := "按这个做" // an intentional resend
+			release := func() {}
 			if name == "locked" {
-				release := n.execution().Writes().Take(withdrawID)
-				sim.box = "按这个做"
-				n.lookForWithdrawn(withdrawID, "w1:p1")
-				release()
-			} else {
-				n.lookForWithdrawn(withdrawID, "w1:p1")
-				sim.box = "按这个做"
-				next = sim.box // an intentional resend
+				release = n.execution().Writes().Take(withdrawID)
+				sim.box, next = next, "next"
 			}
+			n.lookForWithdrawn(withdrawID, "w1:p1")
+			release()
+			sim.box = "按这个做"
 			if n.isWithdrawn(t, "u2") || n.withdraws.first(withdrawID, at) {
 				t.Fatal("expected missed checks")
 			}

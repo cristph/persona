@@ -9,7 +9,9 @@ checker uses a nonblocking acquisition and cannot acquire it again on behalf of 
 
 A withdrawal in history can outlive its turn or pane. Revalidate the latest prompt and visible draft after
 publishing the verdict. Test a space-only edit, a new sibling with the same words, and the original sender
-deliberately sending the same words again. A queue receipt needs evidence of the new input in the queue.
+deliberately sending the same words again. A paste may already have been replaced before the first read.
+Its label and line count cannot authorize clearing. A queue receipt needs a new enqueue for this input.
+Only count replies on the visible turn. A late reply on an abandoned branch can still update retry metadata.
 
 ## An Antigravity input box can follow an eligibility refusal (#36447)
 

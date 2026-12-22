@@ -221,12 +221,12 @@ func (f *File) CurrentWithdrawal(uuid string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, ok := f.barePrompt()
-	return ok && r.uuid == uuid && f.tree.withdrawn[uuid] && f.withdrawalCurrent()
+	return ok && r.uuid == uuid && f.tree.withdrawn[uuid] && f.currentOnDisk()
 }
 
 // Check for an append or rewrite during a screen read or a wait for the push lock.
 // The caller holds f.mu.
-func (f *File) withdrawalCurrent() bool {
+func (f *File) currentOnDisk() bool {
 	st, err := statTranscript(f.Path)
 	return err == nil && unchanged(st, f.offset, f.ino) && st.ModTime().Equal(f.readMtime)
 }
@@ -241,7 +241,7 @@ func (f *File) Withdraw(uuid string) (Span, bool) {
 	defer f.mu.Unlock()
 	t := f.tree
 	r, ok := f.barePrompt()
-	if !ok || r.uuid != uuid || t.withdrawn[uuid] || !f.withdrawalCurrent() {
+	if !ok || r.uuid != uuid || t.withdrawn[uuid] || !f.currentOnDisk() {
 		return Span{}, false
 	}
 	if t.told == nil {

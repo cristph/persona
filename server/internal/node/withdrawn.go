@@ -33,10 +33,7 @@ type withdrawState struct {
 
 // covers: the session's latest verdict is for the message that came in at `at` (the open turn's), or a later one.
 func (s *withdrawState) covers(id string, at time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w, ok := s.turns[id]
-	return ok && !at.IsZero() && !at.After(w.at)
+	return !at.IsZero() && !at.After(s.latest(id).at)
 }
 
 func (s *withdrawState) latest(id string) withdrawnTurn {
@@ -247,7 +244,12 @@ func (n *Node) clearWithdrawnDraft(ctx context.Context, id, pane, shown string) 
 		return false
 	}
 	w, _ := n.lookForWithdrawalLocked(ctx, id, pane, true)
-	if box, ok := screen.WithdrawnDraft(shown, w.raw); w.pane != pane || !ok || box != w.box {
+	// The first observation may be after a same-size paste was replaced.
+	// Its label can identify a takeback for display, never authorize erasure.
+	if w.pane != pane || screen.HasCollapsedPaste(w.raw) {
+		return false
+	}
+	if box, ok := screen.WithdrawnDraft(shown, w.raw); !ok || box != w.box {
 		return false
 	}
 	f, err := n.file(id)
@@ -263,5 +265,7 @@ func (n *Node) clearWithdrawnDraft(ctx context.Context, id, pane, shown string) 
 	if in.Clearable != "" {
 		keys = screen.ClearKeys
 	}
+	// A lost acknowledgment or readback must not authorize another clear.
+	n.withdraws.cleared(id)
 	return n.sendKeys(ctx, pane, keys...) == nil
 }

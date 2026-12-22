@@ -71,7 +71,7 @@ func (n *Node) steerRuntime(ctx context.Context, h *runtimeConn, id string, assi
 // and let the follow-up take its ordinary queue path. Stop remains explicit.
 func (n *Node) canSteerClaude(id string) bool {
 	f, err := n.file(id)
-	return err == nil && n.refresh(id, f) == nil && f.ClaudeTurnHasProgress() && !f.Changed()
+	return err == nil && n.refresh(id, f) == nil && f.ClaudeTurnHasProgress()
 }
 
 // steerPane runs under the send's input lock. Recheck the box after Escape.
@@ -110,6 +110,9 @@ func (n *Node) steerOutside(ctx context.Context, id string) error {
 		if pane := outsidePane(c); pane != "" {
 			if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{readBox: true}); err != nil {
 				return false, err
+			}
+			if !n.canSteerClaude(id) {
+				return true, nil // a new prompt may have arrived during the screen read
 			}
 			n.logf("session %s: sending Esc source=steer_outside at_ms=%d", id, time.Now().UnixMilli())
 			return false, n.sendKeys(ctx, pane, "esc")
