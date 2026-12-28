@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -65,6 +66,12 @@ func newRolePermEnv(t *testing.T, globalTier string, roles map[string]assistantw
 
 func (e *rolePermEnv) planAndStart(t *testing.T, conv string, task map[string]any) {
 	t.Helper()
+	e.start(e.plan(t, conv, task))
+}
+
+// plan returns the id of a plan for task.
+func (e *rolePermEnv) plan(t *testing.T, conv string, task map[string]any) string {
+	t.Helper()
 	ctx := context.Background()
 	args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
 	res := e.svc.Tool(ctx, assistant.ToolCall{
@@ -77,6 +84,10 @@ func (e *rolePermEnv) planAndStart(t *testing.T, conv string, task map[string]an
 	if planID == "" {
 		t.Fatalf("missing plan id in output: %s", toolResultText(res))
 	}
+	return planID
+}
+
+func (e *rolePermEnv) start(planID string) {
 	startReq := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
 	startReq.Header.Set(assistantwire.ManagerHeader, "assistant")
 	startReq.Header.Set(assistantwire.RoleHeader, "full")
@@ -84,6 +95,8 @@ func (e *rolePermEnv) planAndStart(t *testing.T, conv string, task map[string]an
 	e.svc.ServeHTTP(sw, startReq)
 }
 
+// reportStageDone reports as the stage's Agent, once more whenever the hub refuses because it is still recording the
+// start: a real Agent works for a while first.
 func (e *rolePermEnv) reportStageDone(t *testing.T, sessionID string, body map[string]any) {
 	t.Helper()
 	rawArgs, _ := json.Marshal(body)
@@ -91,12 +104,28 @@ func (e *rolePermEnv) reportStageDone(t *testing.T, sessionID string, body map[s
 		"session_id": sessionID, "name": "report_to_supervisor",
 		"args": json.RawMessage(rawArgs), "assistant": false,
 	})
-	rawOut, handled, err := e.svc.NodeRequest(context.Background(), "box", "mcp.call", mcpReq)
-	if err != nil || !handled {
-		t.Fatalf("report_to_supervisor failed: handled=%t err=%v", handled, err)
-	}
-	if repRes, ok := rawOut.(proto.ToolResult); !ok || repRes.IsError {
-		t.Fatalf("report_to_supervisor error: %#v", rawOut)
+	tick, timeout := time.NewTicker(5*time.Millisecond), time.NewTimer(5*time.Second)
+	defer tick.Stop()
+	defer timeout.Stop()
+	for {
+		rawOut, handled, err := e.svc.NodeRequest(context.Background(), "box", "mcp.call", mcpReq)
+		if err != nil || !handled {
+			t.Fatalf("report_to_supervisor failed: handled=%t err=%v", handled, err)
+		}
+		repRes, ok := rawOut.(proto.ToolResult)
+		reply := toolResultText(repRes)
+		nextStarted := strings.Contains(reply, "the task changed while recording the report") // the pipeline has it already
+		if !ok || repRes.IsError && !nextStarted {
+			t.Fatalf("report_to_supervisor error: %#v", rawOut)
+		}
+		if !strings.Contains(reply, rolepipeline.ErrConflict.Error()) && !strings.Contains(reply, "Nobody receives this") {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-timeout.C:
+			t.Fatalf("the hub never took the report: %s", reply)
+		}
 	}
 }
 

@@ -280,6 +280,9 @@ func planStageFrom(ctx context.Context, h ManagerHost, todoID string, p *assista
 			}
 		}
 	}
+	if prior, ok := h.ResolvedLaunchFor(string(prev.MachineID), string(prev.SessionID)); ok && losesReadonlyGuard(prior, resolved) {
+		compatible = false
+	}
 	existing := active && compatible && !NeedsHandoff(p, prev, launch)
 	target := assistantwire.RolePipelineStageSession{StageIndex: stageIndex, MachineID: prev.MachineID, Cwd: cwd, Agent: launch.Runtime, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Channel: launch.Channel, ReadOnly: launch.ReadOnly, Worktree: launch.Worktree}
 	if other := resolved.ReadonlyFallback; other != nil && other.Reason == assistantwire.ReadonlyFallbackOutsideRole {

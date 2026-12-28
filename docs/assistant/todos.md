@@ -137,7 +137,8 @@ starts and helpers preserving their caller's permissions are unchanged.
 An Agent that takes over a task, and a timed-out one that resumes in its own session, stays on instructions only when the
 Agent it continues ran that way and the setting is still `prompt`. Every other continuation is enforced, also when nothing
 recorded how the earlier Agent ran (`FollowReadonlyMode`, #46122). An Agent that takes over on instructions alone gets the
-first-message constraint too.
+first-message constraint too. Read-only pipeline stages follow the setting as each one starts
+([collaboration roles](collaboration-roles.md)).
 
 `persona_settings` list/get/set exposes the effective value. `GET /api/v1/assistant` returns `readonly_mode` as `sandbox`
 or `prompt`, including the default when unset; `PUT /api/v1/assistant` accepts the same values. Writes require a full-role

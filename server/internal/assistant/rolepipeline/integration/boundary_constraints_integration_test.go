@@ -24,8 +24,9 @@ import (
 
 type roleBoundaryStore struct {
 	*reviewStore
-	mu    sync.Mutex
-	plans map[string]db.TaskPlanRow
+	mu        sync.Mutex
+	plans     map[string]db.TaskPlanRow
+	planSaved func() // called once a new plan is saved, so before anything of it starts
 }
 
 func newRoleBoundaryStore(mem *platformtest.MemStore) *roleBoundaryStore {
@@ -34,8 +35,11 @@ func newRoleBoundaryStore(mem *platformtest.MemStore) *roleBoundaryStore {
 
 func (s *roleBoundaryStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.plans[p.ID] = p
+	s.mu.Unlock()
+	if s.planSaved != nil {
+		s.planSaved()
+	}
 	return nil
 }
 
@@ -72,6 +76,11 @@ func (s *roleBoundaryStore) TaskPlans(_ context.Context, conv string) ([]db.Task
 		}
 	}
 	return out, nil
+}
+
+// TaskPlansQueued lists every plan: the queue sweep skips those that wait for nothing.
+func (s *roleBoundaryStore) TaskPlansQueued(ctx context.Context, _ time.Time) ([]db.TaskPlanRow, error) {
+	return s.TaskPlans(ctx, "")
 }
 
 func (s *roleBoundaryStore) UpdateTaskPlan(_ context.Context, id, expect, state string, tasks json.RawMessage, now time.Time) (bool, error) {
@@ -133,6 +142,9 @@ type roleBoundaryHub struct {
 	mu              sync.Mutex
 	boundaryCapable bool
 	dispatchEnabled bool
+	codexLauncher   bool // the computers list a Codex launcher too
+	startReceipts   bool // the node keeps start receipts, so a start it misses waits in the queue
+	boxOffline      bool
 	starts          []map[string]any
 	startCh         chan struct{}
 	nextSeq         int
@@ -153,17 +165,21 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 	switch p.Method {
 	case assistantwire.DeviceDevicesList:
 		h.mu.Lock()
-		capOn := h.boundaryCapable
+		capOn, boxOn, receipts := h.boundaryCapable, !h.boxOffline, h.startReceipts
 		h.mu.Unlock()
 		return json.Marshal(map[string]any{"devices": []assistantwire.Device{
 			{ID: "server", Name: "Server", Kind: "local", Home: "/home/server", Online: true, Reachable: true, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
-			{ID: "box", Name: "Box", Kind: "ssh", Home: "/home/box", Online: true, Reachable: true, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
+			{ID: "box", Name: "Box", Kind: "ssh", Home: "/home/box", Online: boxOn, Reachable: boxOn, StartIdempotency: receipts, ClaudeVersion: "2.1.0", BoundaryConstraints: capOn},
 		}})
 	case assistantwire.DeviceLaunchersList:
-		return json.Marshal(map[string]any{"launchers": []proto.Launcher{
+		launchers := []proto.Launcher{
 			{Name: "claude", Model: "claude-sonnet-4-6"},
 			{Name: "isoline-claude", Model: "claude-opus-4-6"},
-		}})
+		}
+		if h.codexLauncher {
+			launchers = append(launchers, proto.Launcher{Name: "codex", Agent: "codex"})
+		}
+		return json.Marshal(map[string]any{"launchers": launchers})
 	case "workspace.resolve":
 		return json.Marshal(proto.Workspace{ID: "/code/app", Cwd: "/code/app", Available: true})
 	case "worktree.status":
@@ -210,6 +226,9 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 		h.mu.Unlock()
 		sess := proto.Session{
 			SessionID: sid, MachineID: p.Device, Cwd: "/code/app", Launcher: launcher, Agent: "claude", Status: proto.StatusWorking,
+		}
+		if launcher == "codex" {
+			sess.Agent = launcher
 		}
 		h.roleTestHub.mu.Lock()
 		h.roleTestHub.sessions = append(h.roleTestHub.sessions, sess)
