@@ -538,8 +538,8 @@ func (n *Node) runtimeAway(ctx context.Context, label string) error {
 func errRuntimeUnsupported(label, what string) error {
 	return &rpc.Error{Message: fmt.Sprintf("unsupported: %s 的会话不支持%s", label, what), Code: "unsupported"}
 }
-func runtimeModesUnsupported(ctx context.Context) error {
-	return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"), map[string]any{"delivered": "none", "reason": "session_modes_unavailable"})
+func runtimeModesUnsupported(ctx context.Context) error { // every caller refuses a read-only dispatch
+	return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_readonly"), map[string]any{"delivered": "none", "reason": "session_modes_unavailable", "dispatch_readonly": true})
 }
 func (n *Node) enforceRuntimeDispatchReadonly(h *runtimeConn, ids ...string) bool {
 	if h == nil || len(ids) == 0 {

@@ -25,6 +25,9 @@ func EchoTask(resolved *assistantwire.ResolvedLaunchWire, permission string) str
 		if resolved.LegacyMode == "plan" || mode == "" && resolved.LegacyMode == "acceptEdits" {
 			mode = resolved.LegacyMode
 		}
+		if capability == "readonly" {
+			return echoReadonly(*resolved, permission, mode)
+		}
 	}
 	return Echo(capability, mode)
 }

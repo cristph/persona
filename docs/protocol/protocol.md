@@ -6912,6 +6912,11 @@ passes the check, the hub forwards the full request for node validation. The row
 fields is present or when the row, its capabilities, or its `modes` flag is missing. Requests with `launcher` also skip
 the row check. Launcher switches require node support. Standalone `service_tier` and `ultracode` requests use their own RPCs.
 
+A session that was dispatched read-only keeps its permission mode: the node refuses the change with `409 modes_unsupported`,
+`delivered: "none"`, `reason: "session_modes_unavailable"` and `dispatch_readonly: true` (#46122), and nothing restarts. The
+hub words the refusal by these fields: the session was started read-only, and write access needs a continuation of the same
+task with `readonly: false`. A hub or node without `dispatch_readonly` gives the general sentence for the reason.
+
 The current session is the scope of each edit. `permission_mode` is the effective mode, not a requested grant.
 `applied: "queued"` means a permission request is waiting for a safe boundary. The session carries its
 `pending_permission_mode` separately. A failed attempt can retain the target with `permission_change_failed: true`;

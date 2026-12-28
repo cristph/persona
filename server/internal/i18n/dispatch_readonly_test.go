@@ -79,3 +79,12 @@ func TestReadonlyContinuationGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyModeSwitchNamesTheNextStep(t *testing.T) {
+	for _, lang := range []Lang{"en", "zh-Hans", "ja"} {
+		msg := T(lang, "rpc-errors.session_modes_readonly", nil)
+		if strings.Count(msg, "readonly: false") != 1 || msg == T(lang, "rpc-errors.session_modes_unavailable", nil) {
+			t.Errorf("%s: %s", lang, msg)
+		}
+	}
+}

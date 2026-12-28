@@ -134,6 +134,11 @@ the owner configured there. The setting is per assistant, independent of the mod
 retries (including waiting or older saved plans). It does not restart or change running Agents. Ordinary explicit plan
 starts and helpers preserving their caller's permissions are unchanged.
 
+An Agent that takes over a task, and a timed-out one that resumes in its own session, stays on instructions only when the
+Agent it continues ran that way and the setting is still `prompt`. Every other continuation is enforced, also when nothing
+recorded how the earlier Agent ran (`FollowReadonlyMode`, #46122). An Agent that takes over on instructions alone gets the
+first-message constraint too.
+
 `persona_settings` list/get/set exposes the effective value. `GET /api/v1/assistant` returns `readonly_mode` as `sandbox`
 or `prompt`, including the default when unset; `PUT /api/v1/assistant` accepts the same values. Writes require a full-role
 caller and an explicit matching manager header or query parameter, as for `default_permission_mode`; other values and
@@ -163,9 +168,15 @@ promise that the runtime writes no session metadata or plan files, and it does n
 change by the user.
 
 Health-space plans and mixed plans still wait for Start. Clients show the Read-only requested label on a waiting plan and
-collapse a started plan to "Started N tasks". The saved task's `permission` is the actual launch mode:
+collapse a started plan to "Started N tasks". The saved task's `permission` is the launch mode the task asks for:
 `bypassPermissions` for Claude and an Auto Accept provider, and, by default, `plan` for Codex read-only tasks
 (`default` in `prompt` mode).
+
+What runs can differ: in `sandbox` mode a node starts a read-only Claude Code task in `default` mode behind its read-only
+hook. The `task_plan` receipt therefore names both facts for a read-only task (#46122): `readonly_mode`, which is
+`sandbox` when writes are blocked and `prompt` when only the instruction asks not to write, and the `permission_mode` the
+Agent runs in. `readonly: true` overrides `capability: "full"` and `permission: "bypassPermissions"` in the same task; the
+receipt says so and points to `readonly: false` (`server/internal/assistant/dispatchcap/readonly_receipt.go`).
 
 ## Data model
 

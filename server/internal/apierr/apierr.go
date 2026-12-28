@@ -1061,9 +1061,13 @@ var codexWrapperKeys = map[string]string{
 }
 
 // reasonKey is the key reasonKeys words a refusal by, its code and data reason; "" for any other. A stopped Agent's
-// terminal that holds something else names it (occupant: agent, command or shell, node/close_occupant.go, #22965).
+// terminal that holds something else names it (occupant: agent, command or shell, node/close_occupant.go, #22965). A
+// permission change refused because the session was dispatched read-only says so (dispatch_readonly, #46122).
 func reasonKey(code string, data map[string]any) string {
 	reason, _ := data["reason"].(string)
+	if code == proto.CodeModesUnsupported && data["dispatch_readonly"] == true {
+		return "rpc-errors.session_modes_readonly"
+	}
 	if code == "agent_busy" && reason == "terminal_changed" {
 		switch occupant, _ := data["occupant"].(string); occupant {
 		case "agent":

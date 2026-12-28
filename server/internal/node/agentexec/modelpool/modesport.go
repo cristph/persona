@@ -985,10 +985,10 @@ type UpdatePorts interface {
 	RuntimeAwayError(ctx context.Context, label string) error
 }
 
-// UpdateModes is the port-driven body of the node's updateModesWithInput. It
+// updateModes is the port-driven body of the node's updateModesWithInput. It
 // preserves the exact gate order, lock scope, call ordering and early returns;
 // every effect, lock and projection is supplied by ports.
-func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed *bool, appliedKind *string, queued any, p UpdatePorts) error {
+func updateModes(ctx context.Context, id, mode, effort string, pending, changed *bool, appliedKind *string, queued any, p UpdatePorts) error {
 	markChanged := func() {
 		if changed != nil {
 			*changed = true

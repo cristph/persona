@@ -1661,6 +1661,11 @@ that starts an Agent readies its start with the same steps as the others (`agent
 `server/internal/assistant/start_host.go`), refuses what it can before anything is recorded, and keeps a definite
 refusal's reason; only an outcome that is really unknown says it is unknown.
 
+Task successors and continued timeouts missed the read-only protection the same way (#46122). Neither
+recorded `ReadonlyMode` on the launch, and an empty value means enforced, so `assistant.readonly_mode=prompt` had no
+effect there and nothing said so. A path that starts read-only work for a task records it with `WithReadonlyMode`, or with
+`FollowReadonlyMode` when the Agent continues another one's work (`server/internal/assistantwire/launch_resolve.go`).
+
 Companion placement needs the node's launcher advertisement for the selected name (#24373). A shell wrapper can
 advertise Assistant support through a separate channel and still start its Agent session in a terminal. Check the
 node's list before layering managed launchers or machine overrides onto it, since a shell wrapper can shadow a

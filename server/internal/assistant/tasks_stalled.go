@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -295,18 +294,14 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 		}
 		sctx, cancel := context.WithTimeout(ctx, agentStartTimeout)
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.ID)
-		var prevDefs *assistantwire.LaunchDefaultsInput
-		if prev, ok := s.resolvedLaunchFor(sctx, a.MachineID, a.SessionID); ok {
-			d := prev.DefaultsInput()
-			prevDefs = &d
-		}
+		prior, known := s.resolvedLaunchFor(sctx, a.MachineID, a.SessionID)
 		// Original session resumes on its node even if no fresh launcher defaults are configured.
-		resolved, err := s.models().ResolveTimeoutContinue(sctx, a.MachineID, task.ID, byID[[2]string{a.MachineID, a.SessionID}], prevDefs)
+		resolved, err := s.models().ResolveTimeoutContinue(sctx, a.MachineID, task.ID, byID[[2]string{a.MachineID, a.SessionID}], prior, known)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
-		_, err = s.startResolved(sctx, resolved, map[string]any{
+		_, err = s.startResolved(sctx, resolved.FollowReadonlyMode(prior, readonlyModeOf(s.settings(sctx))), map[string]any{
 			"resume_session_id": a.SessionID,
 			"prompt":            continueText,
 		}, launchCustodyMeta{Origin: "timeout_continue", TodoID: task.ID})

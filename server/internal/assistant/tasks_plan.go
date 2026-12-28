@@ -220,6 +220,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if t.Readonly && (requestedPermission != "plan" || t.Continues == "" && t.ReuseTodo == "") {
 			asked = ""
 		}
+		policyWarnings = append(policyWarnings, dispatchcap.DroppedFullAccess(s.lang(ctx), t.Title, t.Readonly, t.Capability, requestedPermission)...)
 		callerPermission := asked
 		t.CallerPermission = &callerPermission
 		if err := s.enforceReadonlyRole(ctx, t, rolePolicies); err != nil {

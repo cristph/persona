@@ -1335,6 +1335,9 @@ func TestExternalEnforcedReadonlyResumeAndSticky(t *testing.T) {
 		"session_id": newID, "permission_mode": proto.ModeDefault,
 	})
 	assertROCode(t, err, raw, proto.CodeModesUnsupported)
+	if err == nil || !strings.Contains(err.Error(), "readonly: false") {
+		t.Fatalf("the refusal does not name the next step (#46122): %v", err)
+	}
 	if got := rt.callCount("session.modes"); got != 0 {
 		t.Fatalf("runtime received modes call for forbidden permission mode: %d", got)
 	}

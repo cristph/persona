@@ -79,6 +79,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if err != nil {
 		return proto.Session{}, err
 	}
+	resolved = resolved.FollowReadonlyMode(prev, readonlyModeOf(s.settings(sctx)))
 	if err := s.checkReplacement(sctx, confirmed, m, resolved, fit, last.Cwd); err != nil {
 		return proto.Session{}, err
 	}
@@ -89,8 +90,9 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if agent == "" {
 		agent = s.models().LauncherAgent(sctx, last.MachineID, last.Launcher)
 	}
+	language := answerLanguage(s.hello(ctx).Locale)
 	successor := prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
-		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale))}
+		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(language)}
 	prompt := ""
 	if agent == agentprompt.Antigravity {
 		if ordered, ok := agentprompt.WorkflowCommand(text); ok {
@@ -107,6 +109,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 		prompt = prompts.RenderTaskSuccessor(successor)
 		prompt = s.withTodoDecisions(sctx, t.ID, prompt)
 	}
+	prompt = prompts.WithReadonlyTaskConstraint(prompt, language, resolved.PromptOnlyReadonly()) // nothing else keeps the new Agent from writing
 	prompt = s.withRoleInstruction(sctx, agent, prompt, pick)
 	params := map[string]any{"cwd": last.Cwd, "tab_name": t.Title, "prompt": prompt}
 	agentnaming.SetExplicitStartTitle(params, t.Title)

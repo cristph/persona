@@ -381,6 +381,16 @@ func (r ResolvedLaunchWire) WithReadonlyMode(mode string) ResolvedLaunchWire {
 	return r
 }
 
+// FollowReadonlyMode records the policy for an Agent that replaces or resumes the one launched as prior (zero: nothing
+// recorded). Only work that already ran on instructions alone follows the setting. Every other launch keeps an empty
+// mode, which is enforced.
+func (r ResolvedLaunchWire) FollowReadonlyMode(prior ResolvedLaunchWire, setting string) ResolvedLaunchWire {
+	if !prior.PromptOnlyReadonly() {
+		return r
+	}
+	return r.WithReadonlyMode(setting)
+}
+
 // PromptOnlyReadonly reports whether a read-only Claude Code or Codex launch explicitly uses instructions alone.
 // Other read-only launches require hard protection.
 func (r ResolvedLaunchWire) PromptOnlyReadonly() bool {

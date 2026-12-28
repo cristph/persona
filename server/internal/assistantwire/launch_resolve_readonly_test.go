@@ -51,6 +51,37 @@ func TestResolvedLaunchReadonlyModeMatrix(t *testing.T) {
 	}
 }
 
+// An Agent that takes over from another stays on instructions only if that one ran on them and the owner still allows
+// it (#46122). An unknown or enforced past stays enforced, whatever the setting says now.
+func TestFollowReadonlyMode(t *testing.T) {
+	readonly := ResolvedLaunchWire{Runtime: "claude", Capability: "readonly"}
+	prompt, sandbox := readonly.WithReadonlyMode("prompt"), readonly.WithReadonlyMode("sandbox")
+	writable := ResolvedLaunchWire{Runtime: "claude", Capability: "full"}
+	for _, tc := range []struct {
+		name       string
+		next       ResolvedLaunchWire
+		prior      ResolvedLaunchWire
+		setting    string
+		promptOnly bool
+	}{
+		{name: "both on instructions", next: readonly, prior: prompt, setting: "prompt", promptOnly: true},
+		{name: "protection turned on since", next: readonly, prior: prompt, setting: "sandbox"},
+		{name: "protection turned off since", next: readonly, prior: sandbox, setting: "prompt"},
+		{name: "dispatched before the setting existed", next: readonly, prior: readonly, setting: "prompt"},
+		{name: "no record of the prior Agent", next: readonly, setting: "prompt"},
+		{name: "the prior Agent could write", next: readonly, prior: writable, setting: "prompt"},
+		{name: "a runtime without the choice takes over", next: ResolvedLaunchWire{Runtime: "agy", Capability: "readonly"}, prior: prompt, setting: "prompt"},
+	} {
+		got := tc.next.FollowReadonlyMode(tc.prior, tc.setting)
+		if got.PromptOnlyReadonly() != tc.promptOnly || got.EnforcesReadonly() == tc.promptOnly {
+			t.Errorf("%s: instructions only %t, enforced %t, want instructions only %t", tc.name, got.PromptOnlyReadonly(), got.EnforcesReadonly(), tc.promptOnly)
+		}
+	}
+	if got := writable.FollowReadonlyMode(prompt, "prompt"); got.EnforcesReadonly() || got.PromptOnlyReadonly() {
+		t.Errorf("a writable continuation became read-only: %+v", got)
+	}
+}
+
 func TestRapidReadonlyModePromptAllowlist(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		runtime := rapid.SampledFrom([]string{"", "claude", "codex", "agy", "pi", "Claude", "claude ", "Codex", "codex "}).Draw(rt, "runtime")
