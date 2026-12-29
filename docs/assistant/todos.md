@@ -183,11 +183,13 @@ collapse a started plan to "Started N tasks". The saved task's `permission` is t
 `bypassPermissions` for Claude and an Auto Accept provider, and, by default, `plan` for Codex read-only tasks
 (`default` in `prompt` mode).
 
-What runs can differ: in `sandbox` mode a node starts a read-only Claude Code task in `default` mode behind its read-only
-hook. The `task_plan` receipt therefore names both facts for a read-only task (#46122): `readonly_mode`, which is
-`sandbox` when writes are blocked and `prompt` when only the instruction asks not to write, and the `permission_mode` the
-Agent runs in. A task that also names `capability: "full"` or `permission: "bypassPermissions"` is still read-only; the
-receipt says so and points to `readonly: false` (`server/internal/assistant/dispatchcap/readonly_receipt.go`).
+What runs can differ: in `sandbox` mode a node starts a read-only Claude Code task in `default` mode behind its
+read-only hook. Antigravity runs in `default` in its own sandbox. Any other runtime that guards itself, such as Pi's RPC
+companion, runs in `plan` when its launcher lists that mode and in `default` otherwise. The `task_plan` receipt
+therefore names both facts for a read-only task (#46122): `readonly_mode`, which is `sandbox` when writes are blocked
+and `prompt` when only the instruction asks not to write, and the `permission_mode` the Agent runs in. A task that also
+names `capability: "full"` or `permission: "bypassPermissions"` is still read-only; the receipt says so and points to
+`readonly: false` (`server/internal/assistant/dispatchcap/readonly_receipt.go`).
 
 ## Data model
 

@@ -402,6 +402,45 @@ func TestTaskPlanReceiptTellsHowReadonlyRuns(t *testing.T) {
 	}
 }
 
+// A runtime that guards itself runs a read-only Agent in plan when its launcher lists that mode, and in default when it
+// does not (secgate.EnforcedReadonlyMode). No setting loosens it, and the receipt names that mode (#46122).
+func TestTaskPlanReceiptOnARuntimeThatGuardsItself(t *testing.T) {
+	const launcher = "pi-companion"
+	for _, setting := range []string{"sandbox", "prompt"} {
+		for _, tc := range []struct {
+			name, mode string
+			listed     proto.PermissionModeSet
+		}{
+			{"lists plan", proto.ModePlan, proto.PermissionModeSetOf(proto.ModeDefault, proto.ModePlan, proto.ModeBypass)},
+			{"lists no plan", proto.ModeDefault, proto.PermissionModeSetOf(proto.ModeDefault, proto.ModeBypass)},
+			{"lists nothing", proto.ModeDefault, 0},
+		} {
+			t.Run(setting+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				e := newReadonlyModeEnv(t, setting)
+				e.hub.launchers = append(e.hub.launchers, proto.Launcher{Name: launcher, Agent: "pi", Source: launcher, EnforceReadonly: true, PermissionModes: tc.listed})
+				requireCleanupHTTP(t, e.svc, http.MethodPut, "/api/v1/execution/discovered", map[string]any{"machine": "box", "source": launcher, "launcher": launcher, "enabled": true})
+				receipt, err := runToolJSON(t, e.svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+					"title": "Audit the build", "goal": "Audit the target without modifying files", "role": "worker", "machine": "box",
+					"cwd": "/code/app", "workspace": "none", "why": "box has the repository", "launcher": launcher, "readonly": true,
+					"prompt": "Inspect the repository read-only and summarize findings.", "done_when": []string{"Audit summary reported"},
+				}}})
+				if err != nil {
+					t.Fatalf("task_plan: %v (%s)", err, receipt)
+				}
+				if want := "[capability=readonly, readonly_mode=sandbox, permission_mode=" + tc.mode + "]"; !strings.Contains(receipt, want) {
+					t.Errorf("receipt does not say %s:\n%s", want, receipt)
+				}
+				waitWorkspaceCond(t, "the Agent to start", func() bool { return e.hub.cleanupStarts() == 1 })
+				if start := e.start(0); start["launcher"] != launcher {
+					t.Errorf("the Agent starts on %v, want %s", start["launcher"], launcher)
+				}
+				assertReadonlyStart(t, "Agent", e.start(0), true)
+			})
+		}
+	}
+}
+
 // startLabel is how a receipt has to name start: an enforced Agent by the mode its node runs it in.
 func startLabel(start map[string]any) string {
 	setting, mode := "prompt", start["permission_mode"]

@@ -18,5 +18,7 @@ func (c *Component) EchoTask(ctx context.Context, r *assistantwire.ResolvedLaunc
 		return dispatchcap.EchoTask(r, permission)
 	}
 	m, _ := c.host.Device(ctx, string(r.Machine))
-	return dispatchcap.EchoReadonly(*r, c.StartAgentForResolved(ctx, *r), permission, kept, AgentStartHost(m, r.Host) != "")
+	fit := c.StartAgentForResolved(ctx, *r)
+	guarded := dispatchcap.GuardedMode(r.Runtime, fit.PermissionModes, AgentStartHost(m, r.Host) != "")
+	return dispatchcap.EchoReadonly(*r, fit, permission, kept, guarded)
 }
