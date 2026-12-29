@@ -103,6 +103,15 @@ func (e *readonlyModeEnv) setRoles(t *testing.T, roles map[string]assistantwire.
 	requireCleanupHTTP(t, e.svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]bool{"collaboration_roles": true})
 }
 
+// setHealth saves what the last check of launcher found. The next restart reads it.
+func (e *readonlyModeEnv) setHealth(t *testing.T, launcher, state string) {
+	t.Helper()
+	record := models.LauncherHealth{Machine: "box", Launcher: launcher, State: state, Source: models.HealthSourceCheck, CheckedAt: time.Now()}
+	if err := e.store.PutSetting(t.Context(), models.LaunchersHealthKey, models.HealthStore{Records: []models.LauncherHealth{record}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e *readonlyModeEnv) edit(sessionID string, change func(*proto.Session)) {
 	h := e.hub.resumeFakeHub
 	h.mu.Lock()
@@ -275,24 +284,32 @@ func (e *readonlyModeEnv) continueTimedOut(t *testing.T, todoID, sessionID strin
 
 // Continuing a timed-out read-only task resumes its own session, also after the hub restarted. The node keeps a
 // session restricted once told to, so one wrong enforce_readonly would stay for good, and an Agent that takes over from
-// a session once restricted is too, even if the setting was loosened again (#46122).
+// a session once restricted is too, even if the setting was loosened again. A launcher that failed its last check still
+// resumes its own sessions, with the same guard, although nothing new would start on it (#46122).
 func TestReadonlyTimedOutContinueFollowsReadonlyMode(t *testing.T) {
 	for _, launcher := range []string{"claude", "codex"} {
-		for _, tc := range readonlyFollowUps {
-			t.Run(launcher+"/"+tc.started+" then "+tc.now, func(t *testing.T) {
-				t.Parallel()
-				e := newReadonlyModeEnv(t, tc.started)
-				todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", launcher, nil)
-				e.setMode(t, tc.now)
-				next := e.continueTimedOut(t, todoID, sid, 1)
-				assertReadonlyStart(t, "first Agent", e.start(0), tc.first)
-				assertReadonlyStart(t, "resumed session", next, tc.next)
+		for _, health := range []string{models.HealthOK, models.HealthFailing} {
+			for _, tc := range readonlyFollowUps {
+				t.Run(strings.Join([]string{launcher, health, tc.started + " then " + tc.now}, "/"), func(t *testing.T) {
+					t.Parallel()
+					e := newReadonlyModeEnv(t, tc.started)
+					todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", launcher, nil)
+					e.setMode(t, tc.now)
+					e.setHealth(t, launcher, health)
+					next := e.continueTimedOut(t, todoID, sid, 1)
+					if _, resolved := next["exec"]; resolved != (health == models.HealthOK) {
+						t.Fatalf("launch resolved again: %t, although the launcher is %s", resolved, health)
+					}
+					assertReadonlyStart(t, "first Agent", e.start(0), tc.first)
+					assertReadonlyStart(t, "resumed session", next, tc.next)
 
-				e.restart()
-				e.setMode(t, "prompt")
-				e.stop(sid, "")
-				assertReadonlyStart(t, "Agent after the resumed session", e.replace(t, todoID, 2), tc.next)
-			})
+					e.setHealth(t, launcher, models.HealthOK)
+					e.restart()
+					e.setMode(t, "prompt")
+					e.stop(sid, "")
+					assertReadonlyStart(t, "Agent after the resumed session", e.replace(t, todoID, 2), tc.next)
+				})
+			}
 		}
 	}
 }

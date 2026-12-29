@@ -1695,7 +1695,8 @@ read-only: a role merely limited to `plan` is not. Loosen nobody past a card the
 (`followupReadonlyMode`): while every such start was enforced, the paths of a later Agent had no reason to look at the
 card, and did not. And name the mode of a start on instructions alone (`dispatchcap.PromptOnlyReadonlyMode`): a start
 without one falls back to `plan`, which is harmless behind the guard, but without it Claude Code really plans and waits
-for an approval.
+for an approval. A timed-out session also resumes while its launcher is unusable. Nothing is resolved then, so the
+resume names no capability, and the guard went missing with it: `FollowReadonlyMode` now takes it from the prior launch.
 
 Companion placement needs the node's launcher advertisement for the selected name (#24373). A shell wrapper can
 advertise Assistant support through a separate channel and still start its Agent session in a terminal. Check the

@@ -1,6 +1,7 @@
 package assistantwire
 
 import (
+	"maps"
 	"testing"
 
 	"pgregory.net/rapid"
@@ -80,6 +81,32 @@ func TestFollowReadonlyMode(t *testing.T) {
 	if got := writable.FollowReadonlyMode(prompt, "prompt"); got.EnforcesReadonly() || got.PromptOnlyReadonly() {
 		t.Errorf("a writable continuation became read-only: %+v", got)
 	}
+
+	// A session also resumes when its launcher is unusable and its launch cannot be resolved again.
+	unresolved := ResolvedLaunchWire{Machine: "box"}
+	for _, tc := range []struct {
+		name     string
+		prior    ResolvedLaunchWire
+		setting  string
+		enforced bool
+	}{
+		{name: "on instructions", prior: prompt, setting: "prompt"},
+		{name: "on instructions, protection turned on since", prior: prompt, setting: "sandbox", enforced: true},
+		{name: "protected", prior: sandbox, setting: "prompt", enforced: true},
+		{name: "protected on a runtime without the choice", prior: ResolvedLaunchWire{Runtime: "agy", Capability: "readonly", ReadonlyMode: "prompt"}, setting: "prompt", enforced: true},
+		{name: "writable", prior: writable, setting: "sandbox"},
+		{name: "nothing recorded", setting: "sandbox"},
+	} {
+		params := map[string]any{"resume_session_id": "old-session", "prompt": "Go on"}
+		unresolved.FollowReadonlyMode(tc.prior, tc.setting).ApplyToParams(params, true)
+		want := map[string]any{"resume_session_id": "old-session", "prompt": "Go on"}
+		if tc.enforced {
+			want["enforce_readonly"] = true
+		}
+		if !maps.Equal(params, want) {
+			t.Errorf("unresolved, %s: sent %v, want %v", tc.name, params, want)
+		}
+	}
 }
 
 func TestRapidReadonlyModePromptAllowlist(t *testing.T) {
@@ -112,7 +139,8 @@ func TestRapidReadonlyModePromptAllowlist(t *testing.T) {
 }
 
 // However often the owner changes the setting between follow-ups, an Agent is on instructions only while every Agent
-// before it was and the setting still allows it. Once one was enforced, all after it are (#46122).
+// before it was and the setting still allows it. Once one was enforced, all after it are, also when a session resumes
+// although its launch could not be resolved again (#46122).
 func TestRapidFollowUpsNeverLoseTheGuard(t *testing.T) {
 	runtimes := rapid.SampledFrom([]string{"claude", "codex", "claude", "codex", "agy", "pi", ""})
 	settings := rapid.SampledFrom([]string{"prompt", "prompt", "prompt", "sandbox", "", "unknown"})
@@ -122,8 +150,18 @@ func TestRapidFollowUpsNeverLoseTheGuard(t *testing.T) {
 		for n := range rapid.IntRange(1, 6).Draw(rt, "follow-ups") + 1 {
 			if n > 0 {
 				setting := settings.Draw(rt, "setting")
-				launch = ResolvedLaunchWire{Runtime: runtimes.Draw(rt, "runtime"), Capability: "readonly"}.FollowReadonlyMode(launch, setting)
 				guarded = guarded || setting != "prompt"
+				if rapid.Bool().Draw(rt, "resumed unresolved") {
+					resumed := ResolvedLaunchWire{}.FollowReadonlyMode(launch, setting)
+					if resumed.EnforcesReadonly() != guarded {
+						rt.Fatalf("resumed Agent %d enforced = %t, want %t after %+v", n, resumed.EnforcesReadonly(), guarded, launch)
+					}
+					if guarded {
+						launch = launch.WithReadonlyMode(resumed.ReadonlyMode) // as its record keeps it
+					}
+				} else {
+					launch = ResolvedLaunchWire{Runtime: runtimes.Draw(rt, "runtime"), Capability: "readonly"}.FollowReadonlyMode(launch, setting)
+				}
 			} else {
 				guarded = launch.ReadonlyMode != "prompt"
 			}
