@@ -375,7 +375,7 @@ func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, d assistantwire
 	if err != nil {
 		return resolved, nil, err
 	}
-	if d.ReadonlyWork { // told so in its message; a role that is only limited to plan is not, and stays enforced
+	if d.ReadonlyWork { // its message says so; a role that is only limited to plan is not told, so nothing loosens it
 		resolved = resolved.WithReadonlyMode(readonlyModeOf(s.settings(ctx)))
 	}
 	if !d.ReadonlyWork && d.LegacyPermissionMode != "" && (resolved.EffectiveLegacyMode() != d.LegacyPermissionMode || !fit.SupportsPermissionMode(d.LegacyPermissionMode) || resolved.Capability == "readonly") {
