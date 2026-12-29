@@ -733,6 +733,9 @@ func (s *Service) deliverPicked(d *relaySend) (lost bool) {
 			d.confirmExhausted, d.stale = true, true
 		} else if !d.landed && (d.msg.DeliveryQueued || d.msg.Looks < relayLookLimit || d.msg.ScanFrom > 0 || d.msg.ReadFailures > 0) {
 			d.keep, d.retry = true, lookWait
+			if !d.placeholder && !d.parkedQueue && supervisequeue.NoteUnreadable((*relayMessage)(&d.msg), approvalResultFrom, d.c, relayLookLimit, now, relayDeliveryQueuedMaxWait) {
+				d.then = func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, id, d.msg, true) }
+			}
 		}
 	}
 	// Once a queued delivery ages past relayDeliveryQueuedMaxWait, recheck supervision staleness immediately
@@ -821,7 +824,7 @@ func (s *Service) judgePicked(d *relaySend) {
 		}
 	} else if d.confirmExhausted && strings.HasPrefix(d.msg.From, approvalResultFrom) {
 		s.logf("relay to %s: message %s: %v; it leaves the queue and the owner is told", short(id), relayMsgID(id, d.msg), approvaldurable.ErrResultUnconfirmed)
-		d.then = func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, id, d.msg) }
+		d.then = func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, id, d.msg, false) }
 	} else if d.confirmExhausted {
 		s.logf("relay to %s: supervision send unconfirmed after %d confirmation cycle(s); retiring stuck queue head", short(id), d.msg.ConfirmFails)
 		d.then = func(ctx context.Context) {
@@ -934,7 +937,7 @@ func (s *Service) tellPicked(d *relaySend, settled relay.Settled) {
 	if d.suppressed {
 		s.logf("relay to %s: supervision message suppressed, automatic supervision messages are off", short(id))
 	}
-	if d.then != nil {
+	if d.then != nil && (!d.keep || !settled.Absent()) { // what was kept may have been taken out meanwhile: then it is no longer waiting
 		d.then(context.Background())
 	}
 	if d.stale || d.refused && !d.stays || (taken && d.err == nil && settled.More() && settled.TurnEnded()) {
@@ -1018,12 +1021,12 @@ func (s *Service) scheduleQueuedRetry(machine, id string, err error, answered ..
 func (s *Service) resumeSetupRelays(ctx context.Context, machine, sid string) {
 	b := &s.relays
 	b.mu.Lock()
-	if sid == "" && b.setup.Len() == 0 {
+	if sid == "" && b.setup.Len() == 0 && (!b.loaded || !supervisequeue.HasUntriedLookAfter(b.st.Queue, func(c string, m relayMsg) supervisequeue.Sender { return b.sentByLocked(c)(m) })) {
 		b.mu.Unlock()
 		return
 	}
-	loaded := sid != "" && s.relayLocked(ctx)
-	convs, machines, changed := b.holdsLocked(&b.st).Resume(sid, machine, s.sameMachine)
+	loaded := (sid != "" || b.loaded) && s.relayLocked(ctx)
+	convs, machines, changed := supervisequeue.ResumeWithLookAfter(b.holdsLocked(&b.st), b.st.Queue, b.loaded, sid, machine, s.sameMachine, func(c string, m relayMsg) supervisequeue.Sender { return b.sentByLocked(c)(m) }, func(m *relayMsg) { m.LookAfter = time.Time{} })
 	if changed && loaded {
 		s.saveRelayBestEffortLocked()
 	}
