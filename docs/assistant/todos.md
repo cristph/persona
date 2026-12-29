@@ -144,7 +144,7 @@ reported `plan`, as every protected session does, and a resumed session keeps wh
 An owner's card is a limit (#46122). It names one permission, `plan` for read-only work, and an Agent on instructions alone
 may run in a wider one. Once the owner started a task from its card, handed it over or granted its launch, every Agent that
 goes on with it is therefore enforced under either setting: one that takes over, a session that resumes and a read-only
-pipeline stage (`permconfirm.ReadonlyMode`). The task's own first Agent still follows the setting and starts in the `plan`
+pipeline stage (`permconfirm.FollowupReadonlyMode`). The task's own first Agent still follows the setting and starts in the `plan`
 its card named. A plan that cannot be read counts as approved.
 
 A task dispatched again with `continues` is a start of its own and follows the setting of the moment, and so does a child
