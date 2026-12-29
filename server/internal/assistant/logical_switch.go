@@ -200,7 +200,7 @@ func (s *Service) convswitch() *convswitch.Component {
 			fb convswitch.ConversationSwitchFallback) (valid, held bool) {
 			machine, id := item.Machine, item.ConversationID
 			valid = s.limitFallbackStillStopped(ctx, machine, id, row, fb) &&
-				s.limitFallbackPassedOver(ctx, item.Before.Machine, item.Target.Launcher, item.Before.Model) == ""
+				s.models().CheckLimitFallbackTarget(ctx, item.Target, time.Now()) == nil
 			return valid, fb.FailedTurnAt.IsZero() &&
 				(s.conversationSwitchBusy(machine, id, row) || s.meetingHooks().TurnNow(machine, id))
 		},
@@ -916,9 +916,9 @@ func (s *Service) logicalSwitchNoticeContext(ctx context.Context, c *db.LogicalC
 		title = strings.TrimSpace(row.Title)
 	}
 	if title == "" {
-		titles, _ := s.conversationTitles()
+		titles, _ := s.titles.Snapshot()
 		names := s.directionNames(ctx, s.settings(ctx), titles, true)
-		title = cmp.Or(strings.TrimSpace(names[c.SessionID]), strings.TrimSpace(titles[c.SessionID].title), i18n.T(l, "assistant-conversation_segments.switch_expired_untitled"))
+		title = cmp.Or(strings.TrimSpace(names[c.SessionID]), strings.TrimSpace(titles[c.SessionID].Title()), i18n.T(l, "assistant-conversation_segments.switch_expired_untitled"))
 	}
 	for _, seg := range c.Segments {
 		if seg.ID == op.SourceSegment {

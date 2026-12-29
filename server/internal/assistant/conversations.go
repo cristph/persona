@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
@@ -854,7 +855,26 @@ func (msg relayMsg) source() *proto.MessageSource {
 	)
 }
 
-// sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
+// Both the node listing and the current metadata must identify an ordinary session.
+func (s *Service) ordinaryAnswerTarget(ctx context.Context, machine, to string) bool {
+	if cfg, known := s.savedSettings(ctx); !known || to == "" || to == cfg.Main || to == cfg.BackgroundSupervisor {
+		return false
+	}
+	row, listed := s.nodeSession(machine, to)
+	m, found := s.fleetMachine(machine)
+	if s.devs == nil {
+		list, _, complete, err := s.sessionsMutedWithCompleteness(ctx, machine)
+		row, listed, _ = matchListedSession(list, to)
+		listed = listed && complete && err == nil
+	}
+	c, ok := s.session(ctx, machine, to)
+	o, read := s.originOf(ctx, to)
+	_, guest, err := s.guestOf(ctx, machine, to)
+	return listed && (s.devs == nil || found && !m.isAssistant(row)) && ok && read && o == nil && err == nil && !guest &&
+		supervisequeue.OrdinaryAnswerRows(to, row, c, s.isAssistantRow)
+}
+
+// sendRelay chooses the transport on every attempt, including answers queued by older managers.
 func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, bool, error) {
 	ctx, unfence := s.writerLease.Bind(ctx) // through the node call: it ends when the lease is no longer surely ours
 	defer unfence()
@@ -882,16 +902,21 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		ctx = context.WithValue(ctx, agyRelayContextKey{}, agyRelayContext{machine: machine, session: to, onceID: onceID, block: block})
 	}
 	hold := s.shouldHoldSupervisionPushes(ctx, to, msg)
-	params := map[string]any{"session_id": to, "text": text, "message_source": source, "resume_only": true, holdPushesParam: hold,
-		"once_id": onceID} // every try of it under one id: the node sends it once (relay_once.go)
-	if err := s.accept.replyImages.LoadSignalImagesToParams(ctx, s.store(), params, msg.DecisionImageRefs); err != nil {
+	method := DeviceAssistantSend
+	params := map[string]any{"session_id": to, "text": text, "message_source": source}
+	if err := s.tasks.replyImages.LoadSignalImagesToParams(ctx, s.store(), params, msg.DecisionImageRefs); err != nil {
 		return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err)
 	}
 	autonomy.PutContentTaint(params, msg.ContentTaint)
 	relaypriority.ApplyRelayInterject(params, msg.Interject, msg.Owner, relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, time.Now()),
 		msg.InterruptAttempted || relaypriority.DigestSignalsInterruptAttempted(msg.Signals))
-	if err := s.models().Relay(ctx, machine, to, s.conversationModelPurpose(ctx, machine, to), msg.holdsSupervisionTurn(), s.supervisionRoleOf(ctx, to).IsLeader() || s.isTaskConversation(ctx, machine, to) || s.startedByTask(to), params, s.resolveLogicalSendModel); err != nil {
-		return superviseRoundReply{}, false, err
+	if msg.Tool == askAnswerTool && s.ordinaryAnswerTarget(ctx, machine, to) {
+		method, params["client_msg_id"] = DeviceSessionSendOnce, onceID
+	} else {
+		params["resume_only"], params[holdPushesParam], params["once_id"] = true, hold, onceID
+		if err := s.models().Relay(ctx, machine, to, s.conversationModelPurpose(ctx, machine, to), msg.holdsSupervisionTurn(), s.supervisionRoleOf(ctx, to).IsLeader() || s.isTaskConversation(ctx, machine, to) || s.startedByTask(to), params, s.resolveLogicalSendModel); err != nil {
+			return superviseRoundReply{}, false, err
+		}
 	}
 	// Keep the attempt ID in the transcript even when the runtime has no logical input receipt.
 	if spilled || source != nil || msg.TodoDeliveryID != "" || len(cardWakes) > 0 || strings.TrimSpace(text) != "" && relayWords(text) == "" {
@@ -909,11 +934,9 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	var res superviseRoundReply
 	if msg.holdsSupervisionTurn() && hold {
 		// Register only after admission, but before dispatch: a fast MCP call may precede assistant.send's answer.
-		var lease supervisionHoldLease
-		lease, err = s.holdPushesForLease(ctx, to, supervisionHold{
+		res.holdLease, err = s.holdPushesForLease(ctx, to, supervisionHold{
 			Machine: machine, RelayID: onceID, Stalled: stallRefsOf(msg)})
-		res.holdLease = lease
-		res.holdAt = lease.at
+		res.holdAt = res.holdLease.at
 		if err != nil {
 			return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err)
 		}
@@ -949,7 +972,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	if !msg.fromPerson() {
 		ctx = safetyrefusal.Automatic(ctx)
 	}
-	if err := s.call(ctx, machine, DeviceAssistantSend, params, &res); err != nil {
+	if err := s.call(ctx, machine, method, params, &res); err != nil {
 		if supervisequeue.IsSteerTimeout(err) {
 			go missingReplyOf(s).WatchSteerTimeout(s.runCtx(), machine, to, steerIssuedAt)
 		}
@@ -960,7 +983,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 			_ = s.rollbackSupervisionHold(ctx, to, res.holdLease)
 		}
 		handed(err)
-		return res, round, supervisequeue.WithWriterRefusal(err)
+		return res, round, supervisequeue.RelaySendError(err, method == DeviceSessionSendOnce, !msg.DoubtedAt.IsZero())
 	}
 	s.relays.setup.Unreachable().Clear(to) // it took a message: cards go to it again (#38697)
 	if s.isBackground(ctx, to) && res.SessionID != "" && res.SessionID != to {
@@ -1001,13 +1024,7 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 			}
 			s.fleet.mu.Lock()
 			if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-				matched := p.route.routedAt.Equal(msg.At)
-				if msg.CardRouted {
-					matched = p.route.held.Equal(msg.At)
-				}
-				if matched {
-					p.route.delivered = true
-				}
+				p.route.MarkDeliveredAt(msg.At, msg.CardRouted)
 			}
 			s.fleet.mu.Unlock()
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_delivered", map[string]any{"id": ix.ID, "to": to})
@@ -1397,14 +1414,14 @@ func (s *Service) toolConversationRename(ctx context.Context, self string, args 
 	if topic == "" {
 		return "", errors.New("topic is empty")
 	}
-	by, started := s.titleOf(c.SessionID)
+	by, started := s.titles.Of(c.SessionID)
 	if by == titleByUser && !a.UserAsked {
 		return "", fmt.Errorf("the user named this conversation 「%s」 themselves: rename it only when they ask you to, and then pass user_asked", c.Title)
 	}
 	if started.IsZero() { // started before titles were kept: today's day is the best guess
 		started = time.Now()
 	}
-	title := titleDay(started, s.location(ctx)) + " | " + a.Kind + " | " + topic
+	title := titlebook.Day(started, s.location(ctx)) + " | " + a.Kind + " | " + topic
 	if err := s.confirmCrossSpaceMutation(ctx, self, c, "conversation_rename", title, "rename "+conversationName(c, s.settings(ctx).Main)+" to "+title, args, "nothing changed"); err != nil {
 		return "", err
 	}
@@ -2197,20 +2214,11 @@ func (s *Service) availabilityAsks(ctx context.Context, since time.Time) []accep
 // since since and answered, as the acceptance book still has them: by the owner, the task's supervisor, or by default
 // at a reversible decision's deadline. A card whose task was closed or asked again is no longer in the book.
 func (s *Service) availAsks(ctx context.Context, since time.Time) []availability.TaskAsk {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
-		return nil
-	}
 	var out []availability.TaskAsk
-	for _, a := range b.asks {
-		if a == nil || a.AskedAt.Before(since) || a.AcceptedAt.IsZero() {
-			continue
-		}
+	for _, a := range s.accept.Passed(ctx, since) {
 		t := availability.TaskAsk{Kind: "verify", Who: availability.AskByOwner, After: max(a.AcceptedAt.Sub(a.AskedAt).Seconds(), 0)}
 		switch {
-		case decideAsk(a):
+		case a.IsDecision():
 			t.Kind = "decision"
 		case a.Conclusion:
 			t.Kind = "conclusion"
