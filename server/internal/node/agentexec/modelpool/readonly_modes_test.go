@@ -12,19 +12,15 @@ import (
 )
 
 // codexPathFake is a Codex session outside the app-server, which takes no permission change at all.
-type codexPathFake struct {
-	*liveModeUpdateFake
-	keys []string
-}
+type codexPathFake struct{ *liveModeUpdateFake }
 
-func (f *codexPathFake) HasCodexPath(string) bool { return true }
+func (codexPathFake) HasCodexPath(string) bool { return true }
 
-func (f *codexPathFake) Refuse(code, message string, data json.RawMessage) error {
+func (codexPathFake) Refuse(code, message string, data json.RawMessage) error {
 	return &rpc.Error{Code: code, Message: message, Data: data}
 }
 
-func (f *codexPathFake) RefuseI18n(_ context.Context, code, key string, data json.RawMessage) error {
-	f.keys = append(f.keys, key)
+func (codexPathFake) RefuseI18n(_ context.Context, code, key string, data json.RawMessage) error {
 	return &rpc.Error{Code: code, Message: key, Data: data}
 }
 
@@ -38,7 +34,7 @@ func TestUpdateModesExplainsOnlyReadonlyPermissionChanges(t *testing.T) {
 		{name: "writable session", mode: proto.ModeBypass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &codexPathFake{liveModeUpdateFake: &liveModeUpdateFake{dispatchReadonly: tc.readonly}}
+			f := codexPathFake{&liveModeUpdateFake{dispatchReadonly: tc.readonly}}
 			err := UpdateModes(t.Context(), "s1", tc.mode, tc.effort, nil, nil, nil, nil, f)
 			refused, ok := errors.AsType[*rpc.Error](err)
 			if !ok || refused.Code != proto.CodeModesUnsupported || !strings.Contains(string(refused.Data), `"delivered":"none"`) {

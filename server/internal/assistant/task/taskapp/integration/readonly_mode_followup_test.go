@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -85,6 +87,20 @@ func (e *readonlyModeEnv) setMode(t *testing.T, mode string) {
 	requireCleanupHTTP(t, e.svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]string{"readonly_mode": mode})
 }
 
+// setRoles turns collaboration roles on with just these.
+func (e *readonlyModeEnv) setRoles(t *testing.T, roles map[string]assistantwire.ModelTier) {
+	t.Helper()
+	for key, value := range map[string]any{
+		models.ModelProfilesKey:     models.ModelProfiles{Revision: 1, Profiles: []assistantwire.ModelProfile{{ID: "test", Name: "Test", Tiers: roles}}},
+		models.ModelProfileStateKey: models.ModelProfileState{Active: "test"},
+	} {
+		if err := e.store.PutSetting(t.Context(), key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireCleanupHTTP(t, e.svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]bool{"collaboration_roles": true})
+}
+
 func (e *readonlyModeEnv) edit(sessionID string, change func(*proto.Session)) {
 	h := e.hub.resumeFakeHub
 	h.mu.Lock()
@@ -103,6 +119,14 @@ func (e *readonlyModeEnv) stop(sessionID string, cause proto.StopCause) {
 		c.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: cause}
 		c.UpdatedAt = time.Now().UTC()
 	})
+}
+
+// replace sends the task a message once its Agent stopped, and returns the parameters of start n, its new Agent.
+func (e *readonlyModeEnv) replace(t *testing.T, todoID string, n int) map[string]any {
+	t.Helper()
+	requireCleanupHTTP(t, e.svc, http.MethodPost, "/api/v1/assistant/conversations/conv1/route", map[string]string{"todo_id": todoID, "text": "Go on"})
+	waitWorkspaceCond(t, "the replacement Agent to start", func() bool { return e.hub.cleanupStarts() == n+1 })
+	return e.start(n)
 }
 
 func (e *readonlyModeEnv) start(n int) map[string]any {
@@ -130,35 +154,69 @@ func assertReadonlyStart(t *testing.T, what string, start map[string]any, enforc
 	}
 }
 
+// readonlyWorkers are the Agents a read-only task is dispatched to, by launcher or by role, and the mode each starts in
+// on instructions alone. An "ro" role is read-only itself, which keeps Codex in its plan sandbox.
+var readonlyWorkers = []struct{ name, launcher, promptMode string }{
+	{name: "claude", launcher: "claude", promptMode: proto.ModeBypass},
+	{name: "codex", launcher: "codex", promptMode: proto.ModeDefault},
+	{name: "@claude-ro", promptMode: proto.ModeBypass},
+	{name: "@claude-rw", promptMode: proto.ModeBypass},
+	{name: "@codex-ro", promptMode: proto.ModePlan},
+	{name: "@codex-rw", promptMode: proto.ModeDefault},
+}
+
+var readonlyWorkerRoles = map[string]assistantwire.ModelTier{
+	"claude-ro": {Launcher: "claude", DisplayName: "Claude reviewer", Readonly: true},
+	"claude-rw": {Launcher: "claude", DisplayName: "Claude developer"},
+	"codex-ro":  {Launcher: "codex", DisplayName: "Codex reviewer", Readonly: true},
+	"codex-rw":  {Launcher: "codex", DisplayName: "Codex developer"},
+}
+
+// assertPromptOnlyStart checks an Agent that only its instructions keep from writing. In plan mode, without the guard,
+// Claude Code would stop and wait for someone to approve a plan.
+func assertPromptOnlyStart(t *testing.T, what string, start map[string]any, mode string) {
+	t.Helper()
+	if start["permission_mode"] != mode {
+		t.Errorf("%s: permission_mode = %v, want %s", what, start["permission_mode"], mode)
+	}
+	prompt, _ := start["prompt"].(string)
+	if got := strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("English")); got != 1 {
+		t.Errorf("%s: the message says it is read-only %d times, want once: %q", what, got, prompt)
+	}
+}
+
 // A message to a read-only task whose Agent stopped starts a replacement, and another one when that stops too. On
-// instructions alone the new Agent has to be told it may not write: nothing else would say so (#46122).
+// instructions alone the new Agent starts in the mode the first one had and has to be told it may not write: nothing
+// else would say so (#46122).
 func TestReadonlyReplacementFollowsReadonlyMode(t *testing.T) {
-	for launcher, promptMode := range map[string]string{"claude": proto.ModeBypass, "codex": "default"} {
+	for _, w := range readonlyWorkers {
 		for _, tc := range readonlyFollowUps {
-			t.Run(launcher+"/"+tc.started+" then "+tc.now, func(t *testing.T) {
+			t.Run(w.name+"/"+tc.started+" then "+tc.now, func(t *testing.T) {
 				t.Parallel()
 				e := newReadonlyModeEnv(t, tc.started)
-				todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", launcher, nil)
+				var by map[string]any
+				if w.launcher == "" {
+					e.setRoles(t, readonlyWorkerRoles)
+					by = map[string]any{"tier": w.name}
+				}
+				todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", w.launcher, by)
 				assertReadonlyStart(t, "first Agent", e.start(0), tc.first)
+				if !tc.first {
+					assertPromptOnlyStart(t, "first Agent", e.start(0), w.promptMode)
+				}
 				e.setMode(t, tc.now)
 				for n := 1; n <= 2; n++ {
 					e.stop(sid, "")
-					requireCleanupHTTP(t, e.svc, http.MethodPost, "/api/v1/assistant/conversations/conv1/route", map[string]string{"todo_id": todoID, "text": "Go on"})
-					waitWorkspaceCond(t, "the replacement Agent to start", func() bool { return e.hub.cleanupStarts() == n+1 })
+					if n == 2 {
+						e.edit(sid, func(c *proto.Session) { c.PermissionMode = "" }) // nobody knows its mode any more
+					}
+					next, what := e.replace(t, todoID, n), fmt.Sprintf("replacement %d", n)
 					sid = fmt.Sprintf("sess-fresh-%d", n+1)
-
-					next, what := e.start(n), fmt.Sprintf("replacement %d", n)
 					assertReadonlyStart(t, what, next, tc.next)
-					if !tc.next && next["permission_mode"] != promptMode {
-						t.Errorf("%s: permission_mode = %v, want %s as the first Agent had", what, next["permission_mode"], promptMode)
-					}
-					want := 1
-					if tc.next {
-						want = 0 // the guard holds: its first message stays as it was
-					}
-					prompt, _ := next["prompt"].(string)
-					if got := strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("English")); got != want {
-						t.Errorf("%s: the message says it is read-only %d times, want %d: %q", what, got, want, prompt)
+					if !tc.next {
+						assertPromptOnlyStart(t, what, next, w.promptMode)
+					} else if prompt, _ := next["prompt"].(string); strings.Contains(prompt, prompts.RenderReadonlyTaskConstraint("English")) {
+						t.Errorf("%s: the guard holds, but its first message changed: %q", what, prompt)
 					}
 				}
 			})
@@ -166,8 +224,33 @@ func TestReadonlyReplacementFollowsReadonlyMode(t *testing.T) {
 	}
 }
 
+// The role decides how a replacement starts, not the mode its predecessor ran in on another runtime (#46122).
+func TestReadonlyReplacementOnAnotherRuntime(t *testing.T) {
+	for _, tc := range []struct{ from, to, mode string }{
+		{from: "claude-rw", to: "codex-rw", mode: proto.ModeDefault},
+		{from: "claude-ro", to: "codex-ro", mode: proto.ModePlan},
+		{from: "codex-ro", to: "claude-ro", mode: proto.ModeBypass},
+	} {
+		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
+			t.Parallel()
+			e := newReadonlyModeEnv(t, "prompt")
+			e.setRoles(t, map[string]assistantwire.ModelTier{"auditor": readonlyWorkerRoles[tc.from]})
+			todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", "", map[string]any{"tier": "@auditor"})
+			e.setRoles(t, map[string]assistantwire.ModelTier{"auditor": readonlyWorkerRoles[tc.to]})
+			e.stop(sid, "")
+			next := e.replace(t, todoID, 1)
+			if want := readonlyWorkerRoles[tc.to].Launcher; next["launcher"] != want {
+				t.Fatalf("replacement runs on %v, want %s", next["launcher"], want)
+			}
+			assertReadonlyStart(t, "replacement", next, false)
+			assertPromptOnlyStart(t, "replacement", next, tc.mode)
+		})
+	}
+}
+
 // Continuing a timed-out read-only task resumes its own session, also after the hub restarted. The node keeps a
-// session restricted once told to, so one wrong enforce_readonly would stay for good (#46122).
+// session restricted once told to, so one wrong enforce_readonly would stay for good, and an Agent that takes over from
+// a session once restricted is too, even if the setting was loosened again (#46122).
 func TestReadonlyTimedOutContinueFollowsReadonlyMode(t *testing.T) {
 	for _, launcher := range []string{"claude", "codex"} {
 		for _, tc := range readonlyFollowUps {
@@ -195,13 +278,18 @@ func TestReadonlyTimedOutContinueFollowsReadonlyMode(t *testing.T) {
 				}
 				assertReadonlyStart(t, "first Agent", e.start(0), tc.first)
 				assertReadonlyStart(t, "resumed session", next, tc.next)
+
+				e.restart()
+				e.setMode(t, "prompt")
+				e.stop(sid, "")
+				assertReadonlyStart(t, "Agent after the resumed session", e.replace(t, todoID, 2), tc.next)
 			})
 		}
 	}
 }
 
-// The receipt names the protection and the mode a read-only task really runs with, and says so when readonly won over
-// full access (#46122).
+// The receipt names the protection and the mode a read-only task really runs with, and says that a task naming full
+// access too is still read-only (#46122).
 func TestTaskPlanReceiptTellsHowReadonlyRuns(t *testing.T) {
 	for _, tc := range []struct{ mode, launcher, label string }{
 		{"sandbox", "claude", "[capability=readonly, readonly_mode=sandbox, permission_mode=default]"},
@@ -236,11 +324,70 @@ func TestTaskPlanReceiptTellsHowReadonlyRuns(t *testing.T) {
 				}
 				told := strings.Contains(receipt, request) && strings.Contains(receipt, "readonly: false")
 				if want := request != "capability: readonly"; told != want {
-					t.Errorf("receipt says that readonly won over %s = %t, want %t:\n%s", request, told, want, receipt)
+					t.Errorf("receipt says that the task is read-only although it names %s = %t, want %t:\n%s", request, told, want, receipt)
 				}
 				waitWorkspaceCond(t, "the Agent to start", func() bool { return e.hub.cleanupStarts() == 1 })
 				assertReadonlyStart(t, "Agent", e.start(0), tc.mode == "sandbox")
 			})
+		}
+	}
+}
+
+// startLabel is how a receipt has to name start: an enforced Agent by the mode its node runs it in.
+func startLabel(start map[string]any) string {
+	setting, mode := "prompt", start["permission_mode"]
+	if start["enforce_readonly"] == true {
+		setting, mode = "sandbox", proto.ModeDefault
+		if start["launcher"] == "codex" {
+			mode = proto.ModePlan
+		}
+	}
+	return fmt.Sprintf("[capability=readonly, readonly_mode=%s, permission_mode=%v]", setting, mode)
+}
+
+// The receipt is written before the start settles its mode. It still names the mode that the start then carries, for a
+// first Agent, for a role, and for a task dispatched again with continues, which may keep the last Agent's mode (#46122).
+func TestTaskPlanReceiptNamesTheModeOfTheStart(t *testing.T) {
+	for _, mode := range []string{"sandbox", "prompt"} {
+		for _, before := range []string{"nothing", "claude", "claude in plan", "codex", "codex in plan"} {
+			for _, worker := range []string{"claude", "codex", "@claude-ro", "@claude-rw", "@codex-ro", "@codex-rw"} {
+				t.Run(strings.Join([]string{mode, before, worker}, "/"), func(t *testing.T) {
+					t.Parallel()
+					e := newReadonlyModeEnv(t, mode)
+					e.setRoles(t, readonlyWorkerRoles)
+					task := map[string]any{
+						"title": "Audit the build", "goal": "Audit the target without modifying files", "role": "worker", "machine": "box",
+						"cwd": "/code/app", "workspace": "none", "why": "box has the repository", "readonly": true,
+						"prompt": "Inspect the repository read-only and summarize findings.", "done_when": []string{"Audit summary reported"},
+					}
+					if strings.HasPrefix(worker, "@") {
+						task["tier"] = worker
+					} else {
+						task["launcher"] = worker
+					}
+					n := 0
+					if launcher, planned := strings.CutSuffix(before, " in plan"); before != "nothing" {
+						todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", launcher, nil)
+						if planned {
+							e.edit(sid, func(c *proto.Session) { c.PermissionMode = proto.ModePlan })
+						}
+						e.stop(sid, "")
+						task["continues"], task["continues_why"], n = todoID, "The first Agent stopped before it finished", 1
+					}
+					receipt, err := runToolJSON(t, e.svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
+					if err != nil {
+						t.Fatalf("task_plan: %v (%s)", err, receipt)
+					}
+					waitWorkspaceCond(t, "the Agent to start", func() bool { return e.hub.cleanupStarts() == n+1 })
+					start := e.start(n)
+					if want := startLabel(start); !strings.Contains(receipt, want) {
+						t.Errorf("the Agent starts as %s with %v, but the receipt says:\n%s", want, start, receipt)
+					}
+					if enforced := start["enforce_readonly"] == true; enforced != (mode == "sandbox") {
+						t.Errorf("enforced = %t under %s", enforced, mode)
+					}
+				})
+			}
 		}
 	}
 }

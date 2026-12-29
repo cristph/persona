@@ -1666,10 +1666,13 @@ that starts an Agent readies its start with the same steps as the others (`agent
 `server/internal/assistant/start_host.go`), refuses what it can before anything is recorded, and keeps a definite
 refusal's reason; only an outcome that is really unknown says it is unknown.
 
-Task successors, continued timeouts and pipeline stages missed the read-only protection the same way (#46122). None of
-them recorded `ReadonlyMode` on the launch, and an empty value means enforced, so `assistant.readonly_mode=prompt` had no
-effect there and nothing said so. A path that starts read-only work for a task records it with `WithReadonlyMode`, or with
-`FollowReadonlyMode` when the Agent continues another one's work (`server/internal/assistantwire/launch_resolve.go`).
+Task successors, continued timeouts and pipeline stages missed the setting (#46122). The protection was always on there:
+none of them recorded `ReadonlyMode` on the launch, and an empty value means enforced, so `assistant.readonly_mode=prompt`
+had no effect and nothing said so. A path that starts read-only work for a task records it with `WithReadonlyMode`, or with
+`FollowReadonlyMode` when the Agent continues another one's work (`server/internal/assistantwire/launch_resolve.go`). Two
+things go with it. Loosen only work that is told to be read-only: a role merely limited to `plan` is not. And name the
+mode of a start on instructions alone (`dispatchcap.PromptOnlyReadonlyMode`): a start without one falls back to `plan`,
+which is harmless behind the guard, but without it Claude Code really plans and waits for an approval.
 
 Companion placement needs the node's launcher advertisement for the selected name (#24373). A shell wrapper can
 advertise Assistant support through a separate channel and still start its Agent session in a terminal. Check the

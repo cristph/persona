@@ -8,34 +8,45 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// The label shows the mode the Agent really runs in, never the plan value stored for older nodes (#46122).
-func TestEchoTaskNamesReadonlyProtection(t *testing.T) {
+// fullAccessLauncher runs its Agents with full permissions by default, as Claude Code and Antigravity do.
+type fullAccessLauncher bool
+
+func (l fullAccessLauncher) AllowAll() bool                     { return bool(l) }
+func (l fullAccessLauncher) AllowAllOver(string) bool           { return bool(l) }
+func (l fullAccessLauncher) SupportsPermissionMode(string) bool { return true }
+
+// The label shows the mode the Agent really starts in, never the plan value stored for older nodes (#46122).
+func TestEchoReadonlyNamesProtectionAndStartedMode(t *testing.T) {
 	for _, tc := range []struct {
-		name, runtime, setting, permission, want string
+		name, runtime, setting, permission string
+		kept, engine, autoAccept           bool
+		want                               string
 	}{
-		{"claude by default", "claude", "", "bypassPermissions", " [capability=readonly, readonly_mode=sandbox, permission_mode=default]"},
-		{"claude enforced", "claude", "sandbox", "bypassPermissions", " [capability=readonly, readonly_mode=sandbox, permission_mode=default]"},
-		{"claude on instructions", "claude", "prompt", "bypassPermissions", " [capability=readonly, readonly_mode=prompt, permission_mode=bypassPermissions]"},
-		{"claude not settled yet", "claude", "prompt", "default", " [capability=readonly, readonly_mode=prompt, permission_mode=bypassPermissions]"},
-		{"codex enforced", "codex", "sandbox", "plan", " [capability=readonly, readonly_mode=sandbox, permission_mode=plan]"},
-		{"codex on instructions", "codex", "prompt", "default", " [capability=readonly, readonly_mode=prompt, permission_mode=default]"},
-		{"codex on instructions in plan", "codex", "prompt", "plan", " [capability=readonly, readonly_mode=prompt, permission_mode=plan]"},
-		{"always enforced elsewhere", "agy", "prompt", "bypassPermissions", " [capability=readonly, readonly_mode=sandbox, permission_mode=plan]"},
+		{name: "claude by default", runtime: "claude", permission: "default", want: "readonly_mode=sandbox, permission_mode=default"},
+		{name: "claude enforced", runtime: "claude", setting: "sandbox", permission: "bypassPermissions", want: "readonly_mode=sandbox, permission_mode=default"},
+		{name: "claude enforced in an engine", runtime: "claude", setting: "sandbox", permission: "default", engine: true, want: "readonly_mode=sandbox, permission_mode=plan"},
+		{name: "codex enforced", runtime: "codex", setting: "sandbox", permission: "default", want: "readonly_mode=sandbox, permission_mode=plan"},
+		{name: "agy is always enforced", runtime: "agy", setting: "prompt", permission: "bypassPermissions", want: "readonly_mode=sandbox, permission_mode=default"},
+		{name: "another guarded runtime", runtime: "other", setting: "prompt", permission: "plan", want: "readonly_mode=sandbox, permission_mode=default"},
+		{name: "claude on instructions", runtime: "claude", setting: "prompt", permission: "default", want: "readonly_mode=prompt, permission_mode=bypassPermissions"},
+		{name: "claude role on instructions", runtime: "claude", setting: "prompt", permission: "plan", want: "readonly_mode=prompt, permission_mode=bypassPermissions"},
+		{name: "claude keeps the mode it continues", runtime: "claude", setting: "prompt", permission: "default", kept: true, want: "readonly_mode=prompt, permission_mode=default"},
+		{name: "claude keeps no mode", runtime: "claude", setting: "prompt", kept: true, want: "readonly_mode=prompt, permission_mode=plan"},
+		{name: "codex on instructions", runtime: "codex", setting: "prompt", permission: "default", want: "readonly_mode=prompt, permission_mode=default"},
+		{name: "codex role on instructions", runtime: "codex", setting: "prompt", permission: "plan", want: "readonly_mode=prompt, permission_mode=plan"},
+		{name: "codex on an Auto Accept provider", runtime: "codex", setting: "prompt", permission: "default", autoAccept: true, want: "readonly_mode=prompt, permission_mode=bypassPermissions"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := assistantwire.ResolvedLaunchWire{Runtime: tc.runtime, Capability: "readonly", LegacyMode: "plan", ReadonlyMode: tc.setting}
-			if got := EchoTask(&r, tc.permission); got != tc.want {
-				t.Errorf("EchoTask = %q, want %q", got, tc.want)
+			fit := fullAccessLauncher(tc.runtime != "codex" || tc.autoAccept)
+			if got, want := EchoReadonly(r, fit, tc.permission, tc.kept, tc.engine), " [capability=readonly, "+tc.want+"]"; got != want {
+				t.Errorf("EchoReadonly = %q, want %q", got, want)
 			}
 		})
 	}
-	writable := assistantwire.ResolvedLaunchWire{Runtime: "claude", Capability: "full", ReadonlyMode: "prompt"}
-	if got, want := EchoTask(&writable, "bypassPermissions"), " [capability=full, permission_mode=bypassPermissions]"; got != want {
-		t.Errorf("a writable task's label = %q, want %q", got, want)
-	}
 }
 
-func TestDroppedFullAccess(t *testing.T) {
+func TestReadonlyStillApplies(t *testing.T) {
 	for _, tc := range []struct {
 		name, capability, permission, request string
 		readonly                              bool
@@ -49,7 +60,7 @@ func TestDroppedFullAccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-				notes := DroppedFullAccess(lang, " Audit ", tc.readonly, tc.capability, tc.permission)
+				notes := ReadonlyStillApplies(lang, " Audit ", tc.readonly, tc.capability, tc.permission)
 				if tc.request == "" {
 					if len(notes) != 0 {
 						t.Errorf("%s: notes = %q, want none", lang, notes)

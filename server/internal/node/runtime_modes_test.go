@@ -85,9 +85,10 @@ func TestRuntimeSessionModesLauncher(t *testing.T) {
 						var re *rpc.Error
 						var data struct {
 							Delivered string `json:"delivered"`
+							Readonly  bool   `json:"dispatch_readonly"` // these sessions may write (#46122)
 						}
-						if !errors.As(err, &re) || re.Code != code || json.Unmarshal(re.Data, &data) != nil || data.Delivered != "none" {
-							t.Errorf("session.modes error = %#v, want %s with delivered none", err, code)
+						if !errors.As(err, &re) || re.Code != code || json.Unmarshal(re.Data, &data) != nil || data.Delivered != "none" || data.Readonly {
+							t.Errorf("session.modes error = %#v, want %s with delivered none and no read-only dispatch", err, code)
 						}
 						after, _ := n.state.get(id)
 						if len(forwarded) != 0 || after.AppMode != before.AppMode || after.AppEffort != before.AppEffort || n.pendingSwitch(id) != nil {

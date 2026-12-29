@@ -694,9 +694,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		prompt += "\n\n" + prompts.RenderTaskContinuation(prompts.TaskContinuation{TodoID: promptContinues, Readonly: t.Readonly})
 	}
 	language := answerLanguage(s.hello(ctx).Locale)
-	if t.Readonly {
-		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(language)
-	} else if t.OwnerStep == ownerStepIrreversible {
+	prompt = prompts.WithReadonlyTaskConstraint(prompt, language, t.Readonly)
+	if !t.Readonly && t.OwnerStep == ownerStepIrreversible {
 		prompt += "\n\n" + prompts.RenderIrreversibleTaskConstraint(language)
 	}
 	if t.planFirst && !slim {

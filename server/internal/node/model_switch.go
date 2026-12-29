@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch/claudemodelpick"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -260,6 +261,9 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	}
 	if n.isRouterSession(id) && mode != "" && mode != proto.ModeDefault {
 		return false, false, "", refusal(assistantwire.CodeRouterPermissionUnsupported, "router sessions cannot escalate permission mode", nil)
+	}
+	if mode != "" && !isGuest && n.isDispatchReadonly(id) { // before the model changes, and before a stopped session keeps the pick
+		return false, false, "", modelpool.ReadonlyModesRefused(ctx, updateDeps{n})
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
 		if c, t, ok := n.codexEffortThreadCtx(ctx, id); ok {

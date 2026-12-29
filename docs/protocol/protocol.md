@@ -6927,8 +6927,9 @@ the row check. Launcher switches require node support. Standalone `service_tier`
 
 A session that was dispatched read-only keeps its permission mode: the node refuses the change with `409 modes_unsupported`,
 `delivered: "none"`, `reason: "session_modes_unavailable"` and `dispatch_readonly: true` (#46122), and nothing restarts. The
-hub words the refusal by these fields: the session was started read-only, and write access needs a continuation of the same
-task with `readonly: false`. A hub or node without `dispatch_readonly` gives the general sentence for the reason.
+hub words the refusal by these fields, in `error` and in `user_message`: the session is read-only, and the assistant can
+continue the task with write access. A hub or node without `dispatch_readonly` gives the general sentence for the reason,
+and an older hub sends no `user_message`.
 
 The current session is the scope of each edit. `permission_mode` is the effective mode, not a requested grant.
 `applied: "queued"` means a permission request is waiting for a safe boundary. The session carries its

@@ -110,3 +110,27 @@ func TestRapidReadonlyModePromptAllowlist(t *testing.T) {
 		}
 	})
 }
+
+// However often the owner changes the setting between follow-ups, an Agent is on instructions only while every Agent
+// before it was and the setting still allows it. Once one was enforced, all after it are (#46122).
+func TestRapidFollowUpsNeverLoseTheGuard(t *testing.T) {
+	runtimes := rapid.SampledFrom([]string{"claude", "codex", "claude", "codex", "agy", "pi", ""})
+	settings := rapid.SampledFrom([]string{"prompt", "prompt", "prompt", "sandbox", "", "unknown"})
+	rapid.Check(t, func(rt *rapid.T) {
+		launch := ResolvedLaunchWire{Runtime: runtimes.Draw(rt, "runtime"), Capability: "readonly", ReadonlyMode: settings.Draw(rt, "setting")}
+		guarded := false
+		for n := range rapid.IntRange(1, 6).Draw(rt, "follow-ups") + 1 {
+			if n > 0 {
+				setting := settings.Draw(rt, "setting")
+				launch = ResolvedLaunchWire{Runtime: runtimes.Draw(rt, "runtime"), Capability: "readonly"}.FollowReadonlyMode(launch, setting)
+				guarded = guarded || setting != "prompt"
+			} else {
+				guarded = launch.ReadonlyMode != "prompt"
+			}
+			guarded = guarded || launch.Runtime != "claude" && launch.Runtime != "codex"
+			if launch.EnforcesReadonly() != guarded || launch.PromptOnlyReadonly() == guarded {
+				rt.Fatalf("Agent %d enforced = %t, want %t: %+v", n+1, launch.EnforcesReadonly(), guarded, launch)
+			}
+		}
+	})
+}

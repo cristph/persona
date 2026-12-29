@@ -1924,13 +1924,13 @@ func IsTerminalLauncherSource(source, agent string) bool {
 	return source == "" || source == "zshrc" || source == "path" || source == "persona" || source == "builtin" && agent == "claude"
 }
 
-// ResolveTimeoutContinue checks the retained session, launched as prior when known, even when the current launcher
-// defaults are unavailable.
+// ResolveTimeoutContinue checks the retained session, launched as prior (zero: nothing recorded), even when the current
+// launcher defaults are unavailable.
 // A missing default permits a node-side resume. A quota refusal must survive that fallback.
-func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo string, last proto.Session, prior assistantwire.ResolvedLaunchWire, known bool) (assistantwire.ResolvedLaunchWire, error) {
+func (c *Component) ResolveTimeoutContinue(ctx context.Context, machine, todo string, last proto.Session, prior assistantwire.ResolvedLaunchWire) (assistantwire.ResolvedLaunchWire, error) {
 	launcher, model := last.Launcher, sessionObservedModel(&last)
 	var defaults *assistantwire.LaunchDefaultsInput
-	if known {
+	if prior.Runtime != "" {
 		prev := prior.DefaultsInput()
 		defaults, launcher, model = &prev, cmp.Or(launcher, prev.Launcher, prev.Runtime), cmp.Or(model, prev.Model)
 	}

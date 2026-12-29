@@ -91,9 +91,8 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if agent == "" {
 		agent = s.models().LauncherAgent(sctx, last.MachineID, last.Launcher)
 	}
-	language := answerLanguage(s.hello(ctx).Locale)
 	successor := prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
-		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(language)}
+		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale))}
 	prompt := ""
 	if agent == agentprompt.Antigravity {
 		if ordered, ok := agentprompt.WorkflowCommand(text); ok {
@@ -110,7 +109,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 		prompt = prompts.RenderTaskSuccessor(successor)
 		prompt = s.withTodoDecisions(sctx, t.ID, prompt)
 	}
-	prompt = prompts.WithReadonlyTaskConstraint(prompt, language, resolved.PromptOnlyReadonly()) // nothing else keeps the new Agent from writing
+	prompt = prompts.WithReadonlyTaskConstraint(prompt, answerLanguage(s.hello(ctx).Locale), resolved.PromptOnlyReadonly()) // nothing else keeps the new Agent from writing
 	prompt = s.withRoleInstruction(sctx, agent, prompt, pick)
 	params := map[string]any{"cwd": last.Cwd, "tab_name": t.Title, "prompt": prompt}
 	taskapp.ApplyReplyImagesToParams(ctx, params, text, decisionTextMax)
@@ -118,7 +117,9 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if bc := proto.MergeBoundaryConstraints(s.sessionBoundaryConstraints(sctx, last.MachineID, last.SessionID), s.todoBoundaryConstraints(t.ID, confirmed)); bc.Active() {
 		resolved.BoundaryConstraints, params[proto.ParamBoundaryConstraints] = bc, bc
 	}
-	if confirmed == nil && (pick == nil || last.PermissionMode == "" && resolved.Capability == "full" && resolved.Sources.Capability == "launcher_default") {
+	if resolved.PromptOnlyReadonly() && (pick != nil || last.PermissionMode == "") {
+		params["permission_mode"] = dispatchcap.PromptOnlyReadonlyMode(fit, pick != nil && pick.Tier.Readonly)
+	} else if confirmed == nil && (pick == nil || last.PermissionMode == "" && resolved.Capability == "full" && resolved.Sources.Capability == "launcher_default") {
 		if last.PermissionMode != "" {
 			params["permission_mode"] = last.PermissionMode
 		} else {

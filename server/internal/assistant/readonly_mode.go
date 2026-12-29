@@ -48,7 +48,7 @@ func (s *Service) setReadonlyMode(ctx context.Context, raw json.RawMessage) (*ow
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return readonlyModeKey + " is " + mode + " for new task starts and retries", nil
+			return readonlyModeKey + " is " + mode + " for task and pipeline stage starts, retries and follow-ups", nil
 		},
 	}, nil
 }
