@@ -14,11 +14,11 @@ var errReadonlyRestart = errors.New("the session was dispatched read-only; write
 
 // ModeChangeRefusal is why session id may not change to permission mode, or nil. It is asked before the model changes
 // and before a stopped session keeps the pick, so a refused request changes nothing. A guest's own policy judges its modes.
+// readonly asks about the session's own dispatch only: UpdateModes is what also looks at its parent and fork source.
 func ModeChangeRefusal(ctx context.Context, p interface {
-	IsDispatchReadonly(id string) bool
 	Refuse(code, message string, data json.RawMessage) error
 	RefuseI18n(ctx context.Context, code, key string, data json.RawMessage) error
-}, id, mode string, guest bool, visitor, router func(id string) bool) error {
+}, id, mode string, guest bool, visitor, router, readonly func(id string) bool) error {
 	switch {
 	case mode == "":
 		return nil
@@ -26,7 +26,7 @@ func ModeChangeRefusal(ctx context.Context, p interface {
 		return p.Refuse("visitor_session", "visitor sessions cannot escalate permission mode", nil)
 	case mode != proto.ModeDefault && router(id):
 		return p.Refuse(assistantwire.CodeRouterPermissionUnsupported, "router sessions cannot escalate permission mode", nil)
-	case !guest && p.IsDispatchReadonly(id):
+	case !guest && readonly(id):
 		return ReadonlyModesRefused(ctx, p)
 	}
 	return nil

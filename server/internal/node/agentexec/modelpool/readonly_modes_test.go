@@ -71,8 +71,9 @@ func TestModeChangeRefusalNamesWhoMayNotChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			is := func(yes bool) func(string) bool { return func(id string) bool { return yes && id == "s1" } }
-			f := codexPathFake{&liveModeUpdateFake{dispatchReadonly: tc.readonly}}
-			err := ModeChangeRefusal(t.Context(), f, "s1", tc.mode, tc.guest, is(tc.visitor), is(tc.router))
+			// The port's own, wider answer is not asked: it also covers a read-only parent.
+			f := codexPathFake{&liveModeUpdateFake{dispatchReadonly: !tc.readonly}}
+			err := ModeChangeRefusal(t.Context(), f, "s1", tc.mode, tc.guest, is(tc.visitor), is(tc.router), is(tc.readonly))
 			refused, _ := errors.AsType[*rpc.Error](err)
 			if got := refused != nil; got != (tc.want != "") || got && refused.Code != tc.want {
 				t.Fatalf("refusal = %v, want code %q", err, tc.want)

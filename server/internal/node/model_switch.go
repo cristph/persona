@@ -255,7 +255,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	if isGuest && strings.TrimSpace(model) != "" {
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
-	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession); err != nil {
+	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
 		return false, false, "", err
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
