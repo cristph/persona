@@ -143,8 +143,8 @@ default (`sandbox`) every one is enforced. With `prompt`, Claude Code and Codex 
 stage message is what tells them not to edit or commit. Claude Code then runs in `bypassPermissions`; Codex runs in its
 read-only `plan` sandbox for a read-only role and in `default` for a writable role on a review or verify stage. Once the
 setting is back to `sandbox`, a later stage starts a new Agent instead of reusing a session that runs on instructions alone.
-A stage whose role is only limited to `permission_mode: plan` is not told that its work is read-only, so it is enforced
-under either setting. The `task_plan` receipt of a read-only pipeline names no mode: each stage settles its own.
+The setting never loosens a stage whose role is only limited to `permission_mode: plan`: its Agent is not told that the work
+is read-only. The `task_plan` receipt of a read-only pipeline names no mode: each stage settles its own.
 
 **A stage that did not start goes to the task's supervisor**, within half a minute and also after a restart
 (`server/internal/assistant/rolepipeline/auto_hand_over.go`). It is the owner's own hand-over, made by the manager: the
