@@ -125,6 +125,53 @@ func TestStoppedSessionOfAReadonlyParentKeepsItsPick(t *testing.T) {
 	}
 }
 
+// A runtime that holds a read-only session in plan may change its model or effort and answer with plan again (#49037).
+// A request that names a permission mode is refused as a whole and never reaches the runtime, also when it names the mode
+// the session has. So are a message with another mode and an answer in one. The person reads the same text each time.
+func TestReadonlyRuntimeRefusalsReadTheSame(t *testing.T) {
+	const id, launcher = "held-in-plan", "pi-review"
+	for route, assistant := range map[string]bool{"direct": false, "assistant": true} {
+		t.Run(route, func(t *testing.T) {
+			state, _ := json.Marshal(map[string]any{"launcher": launcher, "runtime_assistant": assistant, "origin": "user", "origin_known": true,
+				"dispatch_readonly": true, "enforce_readonly_runtime": "review-runtime", "app_mode": proto.ModePlan})
+			h := newVisitorNodeHarness(t, "", map[string]json.RawMessage{id: state})
+			caps := roCaps(true, true, true, true, true)
+			caps["model"], caps["assistant"] = true, true
+			rt := connectRORuntime(t, h, "review-runtime", "pi", "", caps, map[string]any{
+				"name": launcher, "agent": "pi", "permission_modes": []string{proto.ModeDefault, proto.ModePlan, proto.ModeBypass}})
+			rt.notifySession(id, proto.StatusIdle, map[string]any{"permission_mode": proto.ModePlan, "assistant": assistant, "launcher": launcher})
+			waitROSessionOwnedBy(t, h, id, rt.id)
+			refused := func(method string, params map[string]any, reached int) {
+				t.Helper()
+				params["session_id"] = id
+				before := rt.callCount(method)
+				_, err := h.call(method, params)
+				why, ok := errors.AsType[*rpc.Error](err)
+				if !ok || why.Code != proto.CodeModesUnsupported {
+					t.Fatalf("%s %v: %v, want %s", method, params, err, proto.CodeModesUnsupported)
+				}
+				assertReadonlyRefusalTold(t, why)
+				if got := rt.callCount(method) - before; got != reached {
+					t.Errorf("%s %v reached the runtime %d times, want %d", method, params, got, reached)
+				}
+			}
+			for _, mode := range []string{proto.ModePlan, proto.ModeBypass} {
+				for _, with := range []map[string]any{{}, {"model": "example/alternate"}, {"effort": "high"}} {
+					with["permission_mode"] = mode
+					refused("session.modes", with, 0)
+				}
+			}
+			refused("session.send", map[string]any{"text": "continue", "client_msg_id": "m1", "permission_mode": proto.ModeBypass}, 0)
+			rt.setModesPermMode(proto.ModeBypass)
+			refused("session.modes", map[string]any{"effort": "high"}, 1)
+			rt.setModesPermMode(proto.ModePlan)
+			if raw, err := h.call("session.modes", map[string]any{"session_id": id, "effort": "high"}); err != nil {
+				t.Errorf("an effort alone: %v %s, want it taken", err, raw)
+			}
+		})
+	}
+}
+
 // assertReadonlyRefusalTold checks the node's refusal and what the hub makes of it: the phone apps show user_message
 // and drop the rest.
 func assertReadonlyRefusalTold(t *testing.T, refused *rpc.Error) {
