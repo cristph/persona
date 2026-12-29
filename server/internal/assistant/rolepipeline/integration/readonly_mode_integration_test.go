@@ -2,8 +2,10 @@ package integration_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,13 +16,16 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// readonlyRoles end in what they are: an "ro" role is read-only itself, an "rw" one only on a review stage.
+// readonlyRoles end in what they are: an "ro" role is read-only itself, an "rw" one only on a review stage, and a "plan"
+// one is limited to plan mode without being told that its work is read-only.
 var readonlyRoles = map[string]assistantwire.ModelTier{
-	"dev":       {Launcher: "claude", DisplayName: "Developer"},
-	"claude-ro": {Launcher: "claude", DisplayName: "Claude reviewer", Readonly: true},
-	"claude-rw": {Launcher: "claude", DisplayName: "Claude developer"},
-	"codex-ro":  {Launcher: "codex", DisplayName: "Codex reviewer", Readonly: true},
-	"codex-rw":  {Launcher: "codex", DisplayName: "Codex developer"},
+	"dev":         {Launcher: "claude", DisplayName: "Developer"},
+	"claude-ro":   {Launcher: "claude", DisplayName: "Claude reviewer", Readonly: true},
+	"claude-rw":   {Launcher: "claude", DisplayName: "Claude developer"},
+	"codex-ro":    {Launcher: "codex", DisplayName: "Codex reviewer", Readonly: true},
+	"codex-rw":    {Launcher: "codex", DisplayName: "Codex developer"},
+	"claude-plan": {Launcher: "claude", DisplayName: "Claude planner", PermissionMode: proto.ModePlan},
+	"codex-plan":  {Launcher: "codex", DisplayName: "Codex planner", PermissionMode: proto.ModePlan},
 }
 
 func newReadonlyModeEnv(t *testing.T, mode string) *rolePermEnv {
@@ -38,13 +43,18 @@ func newReadonlyModeEnv(t *testing.T, mode string) *rolePermEnv {
 // setReadonlyMode is the owner's edit in Settings.
 func (e *rolePermEnv) setReadonlyMode(t *testing.T, mode string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"readonly_mode":"`+mode+`"}`))
+	e.setting(t, `{"readonly_mode":"`+mode+`"}`)
+}
+
+func (e *rolePermEnv) setting(t *testing.T, body string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body))
 	req.Header.Set(assistantwire.ManagerHeader, "assistant")
 	req.Header.Set(assistantwire.RoleHeader, "full")
 	w := httptest.NewRecorder()
 	e.svc.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("set readonly_mode %s: %d %s", mode, w.Code, w.Body)
+		t.Fatalf("set %s: %d %s", body, w.Code, w.Body)
 	}
 }
 
@@ -55,12 +65,16 @@ func (e *rolePermEnv) startPipeline(t *testing.T, stages ...map[string]any) {
 
 func (e *rolePermEnv) planPipeline(t *testing.T, stages ...map[string]any) string {
 	t.Helper()
-	return e.plan(t, "conv1", map[string]any{
+	return e.plan(t, "conv1", pipelineTask(stages...))
+}
+
+func pipelineTask(stages ...map[string]any) map[string]any {
+	return map[string]any{
 		"title": "Reviewed work", "readonly": false, "role": "worker", "machine": "box", "cwd": "/code/app",
 		"workspace": "none", "why": "box has the repo", "user_requested": true, "prompt": "Investigate, implement, and review.",
 		"done_when":     []string{"Fixed and reviewed"},
 		"role_pipeline": map[string]any{"enabled": true, "stages": stages},
-	})
+	}
 }
 
 // readonlyStage is a stage of role that is read-only: by the role itself, or by its review kind.
@@ -141,6 +155,95 @@ func TestReadonlyStagesFollowReadonlyMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The setting loosens only work that is told to be read-only. A stage whose role is merely limited to plan mode is not,
+// so an enforced Agent takes it under either setting (#46122): a new one, or the one before it when that is enforced
+// too. The last stage writes: without one the whole task would be read-only.
+func TestPlanOnlyStagesStayEnforced(t *testing.T) {
+	for _, mode := range []string{"sandbox", "prompt"} {
+		for _, before := range []string{"claude-ro", "codex-ro"} {
+			for _, role := range []string{"claude-plan", "codex-plan"} {
+				for _, kind := range []string{"design", "investigate", "implement"} {
+					t.Run(strings.Join([]string{mode, before, role, kind}, "/"), func(t *testing.T) {
+						t.Parallel()
+						env := newReadonlyModeEnv(t, mode)
+						env.startPipeline(t,
+							readonlyStage(before, "Look into the bug."),
+							map[string]any{"role": "@" + role, "kind": kind, "prompt": "Work out the fix."},
+							map[string]any{"role": "@claude-rw", "kind": "implement", "prompt": "Implement the fix."},
+						)
+						env.waitStage(t, 1)
+						env.reportStageDone(t, "rp-sess-1", readonlyReport(before))
+						if start := env.waitTaker(t, "Work out the fix."); start["enforce_readonly"] != true {
+							t.Errorf("the stage runs without the guard: %v", start)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// No launch is settled before the first stage starts, so the receipt of a read-only pipeline names no mode: plan, which
+// it used to name, is not what Claude Code runs in under either setting (#46122).
+func TestReadonlyPipelineReceiptNamesNoMode(t *testing.T) {
+	for _, mode := range []string{"sandbox", "prompt"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			env := newReadonlyModeEnv(t, mode)
+			env.setting(t, `{"prompt_direct":true}`)
+			task := pipelineTask(readonlyStage("claude-ro", "Look into the bug."))
+			task["readonly"] = true
+			receipt := env.planReceipt(t, "conv1", task)
+			if !strings.Contains(receipt, "(dispatching) [capability=readonly]\n") {
+				t.Errorf("receipt does not end the task's line with its capability alone:\n%s", receipt)
+			}
+			assertReadonlyStage(t, "first stage", env.waitStage(t, 1), mode == "sandbox", proto.ModeBypass)
+		})
+	}
+}
+
+// A read-only pipeline that waits on a card starts once its owner confirms it, when a read-only role opens it (#46122).
+func TestConfirmedReadonlyPipelineStarts(t *testing.T) {
+	for _, mode := range []string{"sandbox", "prompt"} {
+		for _, role := range []string{"claude-ro", "codex-ro"} {
+			t.Run(mode+"/"+role, func(t *testing.T) {
+				t.Parallel()
+				env := newReadonlyModeEnv(t, mode)
+				task := pipelineTask(readonlyStage(role, "Look into the bug."))
+				task["readonly"], task["goal"] = true, "Learn why the build fails"
+				task["owner_step"] = "outward" // the owner's to start, except under full access
+				env.setting(t, `{"default_permission_mode":"acceptEdits"}`)
+				env.confirm(t, env.plan(t, "conv1", task))
+				assertReadonlyStage(t, "first stage", env.waitStage(t, 1), mode == "sandbox", proto.ModePlan) // as the card said
+			})
+		}
+	}
+}
+
+// confirm is the owner's Start on a plan's card, with the permissions the card shows.
+func (e *rolePermEnv) confirm(t *testing.T, planID string) {
+	t.Helper()
+	post := func(op, body string) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/permission-"+op, strings.NewReader(body))
+		req.Header.Set(assistantwire.ManagerHeader, "assistant")
+		req.Header.Set(assistantwire.RoleHeader, "full")
+		w := httptest.NewRecorder()
+		e.svc.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("permission-%s: %d %s", op, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	var card struct {
+		Permissions json.RawMessage `json:"permissions"`
+	}
+	if err := json.Unmarshal(post("preview", `{}`), &card); err != nil {
+		t.Fatal(err)
+	}
+	post("start", `{"permissions":`+string(card.Permissions)+`}`)
 }
 
 // A read-only stage that waited in the queue for its computer follows the setting when it starts at last (#46122).
@@ -268,6 +371,31 @@ func TestReadonlyStageLeavesAnUnguardedSessionOnceProtectionIsBack(t *testing.T)
 				t.Errorf("%d Agents started, want the running one to take the second stage", n)
 			}
 		})
+	}
+}
+
+// waitTaker returns the start parameters of the Agent that takes the stage saying text, be it a new one or one that is
+// running already.
+func (e *rolePermEnv) waitTaker(t *testing.T, text string) map[string]any {
+	t.Helper()
+	tick, timeout := time.NewTicker(5*time.Millisecond), time.NewTimer(5*time.Second)
+	defer tick.Stop()
+	defer timeout.Stop()
+	for {
+		for n := range e.hub.startCount() {
+			start := e.hub.startAt(n)
+			prompt, _ := start["prompt"].(string)
+			if strings.Contains(prompt, text) || slices.ContainsFunc(e.hub.sent(), func(m roleSentMessage) bool {
+				return m.SessionID == fmt.Sprintf("rp-sess-%d", n+1) && strings.Contains(m.Text, text)
+			}) {
+				return start
+			}
+		}
+		select {
+		case <-tick.C:
+		case <-timeout.C:
+			t.Fatalf("no Agent took the stage %q; %d starts, sent %+v", text, e.hub.startCount(), e.hub.sent())
+		}
 	}
 }
 

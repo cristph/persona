@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +79,23 @@ func (s *roleBoundaryStore) TaskPlans(_ context.Context, conv string) ([]db.Task
 	return out, nil
 }
 
+// recordedStage is whether a pipeline has sessionID as the Agent of a stage and hands nothing over right now.
+func (s *roleBoundaryStore) recordedStage(t *testing.T, sessionID string) bool {
+	t.Helper()
+	s.reviewStore.mu.Lock()
+	defer s.reviewStore.mu.Unlock()
+	for _, raw := range s.pipeRows {
+		var p assistantwire.RolePipeline
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Delivery == nil && slices.ContainsFunc(p.StageSessions, func(ss assistantwire.RolePipelineStageSession) bool { return string(ss.SessionID) == sessionID }) {
+			return true
+		}
+	}
+	return false
+}
+
 // TaskPlansQueued lists every plan: the queue sweep skips those that wait for nothing.
 func (s *roleBoundaryStore) TaskPlansQueued(ctx context.Context, _ time.Time) ([]db.TaskPlanRow, error) {
 	return s.TaskPlans(ctx, "")
@@ -147,7 +165,22 @@ type roleBoundaryHub struct {
 	boxOffline      bool
 	starts          []map[string]any
 	startCh         chan struct{}
+	startGate       chan struct{} // while set, a start waits until it closes
 	nextSeq         int
+}
+
+// holdStarts keeps new Agents from starting until the returned func is called.
+func (h *roleBoundaryHub) holdStarts() (release func()) {
+	gate := make(chan struct{})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.startGate = gate
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.startGate = nil
+		close(gate)
+	}
 }
 
 func (h *roleBoundaryHub) Hello(ctx context.Context) (assistant.Hello, error) {
@@ -217,6 +250,12 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 		launcher, _ := params["launcher"].(string)
 		if launcher == "" {
 			launcher = "claude"
+		}
+		h.mu.Lock()
+		gate := h.startGate
+		h.mu.Unlock()
+		if gate != nil {
+			<-gate
 		}
 		h.mu.Lock()
 		h.nextSeq++
