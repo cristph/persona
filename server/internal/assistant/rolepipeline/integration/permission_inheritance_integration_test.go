@@ -101,10 +101,11 @@ func (e *rolePermEnv) start(planID string) {
 	e.svc.ServeHTTP(sw, startReq)
 }
 
-// reportStageDone reports as the stage's Agent does: after the pipeline recorded it, and with the answer back before the
-// next Agent has started.
+// reportStageDone reports as the stage's Agent does: after the task and the pipeline recorded it, and with the answer back
+// before the next Agent has started.
 func (e *rolePermEnv) reportStageDone(t *testing.T, sessionID string, body map[string]any) {
 	t.Helper()
+	waitLinkedSession(t, e.svc, e.hub, sessionID)
 	e.waitRecorded(t, sessionID)
 	defer e.hub.holdStarts()()
 	rawArgs, _ := json.Marshal(body)
@@ -116,8 +117,8 @@ func (e *rolePermEnv) reportStageDone(t *testing.T, sessionID string, body map[s
 	if err != nil || !handled {
 		t.Fatalf("report_to_supervisor failed: handled=%t err=%v", handled, err)
 	}
-	if repRes, ok := rawOut.(proto.ToolResult); !ok || repRes.IsError {
-		t.Fatalf("report_to_supervisor error: %#v", rawOut)
+	if repRes, ok := rawOut.(proto.ToolResult); !ok || repRes.IsError || !strings.HasPrefix(toolResultText(repRes), "Collaboration pipeline: ") {
+		t.Fatalf("the pipeline did not take the report: %#v", rawOut)
 	}
 }
 

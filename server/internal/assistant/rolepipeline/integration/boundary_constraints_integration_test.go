@@ -310,6 +310,30 @@ func (h *roleBoundaryHub) waitStarts(t *testing.T, want int) {
 	}
 }
 
+// linksSession is whether a to-do of the list has sessionID among its Agents. The pipeline in the same answer can name the
+// session a moment earlier, when nobody receives its reports yet.
+func linksSession(t *testing.T, list []byte, sessionID string) bool {
+	t.Helper()
+	var body struct {
+		Todos []struct {
+			Agents []struct {
+				SessionID string `json:"session_id"`
+			} `json:"agents"`
+		} `json:"todos"`
+	}
+	if err := json.Unmarshal(list, &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, todo := range body.Todos {
+		for _, agent := range todo.Agents {
+			if agent.SessionID == sessionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func waitLinkedSession(t *testing.T, svc *assistant.Service, hub *roleBoundaryHub, wantSession string) {
 	t.Helper()
 	bch := hub.watchBroadcasts()
@@ -321,7 +345,7 @@ func waitLinkedSession(t *testing.T, svc *assistant.Service, hub *roleBoundaryHu
 		req.Header.Set(assistantwire.RoleHeader, "full")
 		w := httptest.NewRecorder()
 		svc.ServeHTTP(w, req)
-		if w.Code == http.StatusOK && strings.Contains(w.Body.String(), `"`+wantSession+`"`) {
+		if w.Code == http.StatusOK && linksSession(t, w.Body.Bytes(), wantSession) {
 			return
 		}
 		select {

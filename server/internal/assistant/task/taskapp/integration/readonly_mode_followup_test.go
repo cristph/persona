@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -374,7 +375,13 @@ func TestTaskPlanReceiptNamesTheModeOfTheStart(t *testing.T) {
 						e.stop(sid, "")
 						task["continues"], task["continues_why"], n = todoID, "The first Agent stopped before it finished", 1
 					}
-					receipt, err := runToolJSON(t, e.svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
+					var receipt string
+					var err error
+					// The first Agent is listed a moment before its start has ended, and until then the task takes no other.
+					waitWorkspaceCond(t, "the first start to end", func() bool {
+						receipt, err = runToolJSON(t, e.svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
+						return err == nil || !strings.Contains(err.Error(), startfailure.StartingAgain)
+					})
 					if err != nil {
 						t.Fatalf("task_plan: %v (%s)", err, receipt)
 					}
