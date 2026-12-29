@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch/claudemodelpick"
@@ -256,14 +255,8 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	if isGuest && strings.TrimSpace(model) != "" {
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
-	if n.isVisitorSession(id) && mode != "" && mode != proto.ModeDefault {
-		return false, false, "", refusal("visitor_session", "visitor sessions cannot escalate permission mode", nil)
-	}
-	if n.isRouterSession(id) && mode != "" && mode != proto.ModeDefault {
-		return false, false, "", refusal(assistantwire.CodeRouterPermissionUnsupported, "router sessions cannot escalate permission mode", nil)
-	}
-	if mode != "" && !isGuest && n.isDispatchReadonly(id) { // before the model changes, and before a stopped session keeps the pick
-		return false, false, "", modelpool.ReadonlyModesRefused(ctx, updateDeps{n})
+	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession); err != nil {
+		return false, false, "", err
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
 		if c, t, ok := n.codexEffortThreadCtx(ctx, id); ok {
