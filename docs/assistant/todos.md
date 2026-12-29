@@ -134,12 +134,18 @@ the owner configured there. The setting is per assistant, independent of the mod
 retries (including waiting or older saved plans). It does not restart or change running Agents. Ordinary explicit plan
 starts and helpers preserving their caller's permissions are unchanged.
 
-The setting never loosens an Agent that takes over after a message to a stopped task, or a timed-out one that resumes in its
-own session (#46122). Either works on instructions alone only if the launch record says that the Agent before it did and
-the setting is still `prompt` (`FollowReadonlyMode`); one that takes over then gets the first-message constraint too. A
-session resumed with protection is recorded as protected, so switching back to `prompt` later does not loosen the next
-Agent. Without a launch record a new Agent is enforced when the stopped one reported `plan`, as every protected session
-does, and a resumed session keeps what its node remembers.
+The setting never loosens an Agent that takes over after a message to a stopped task, or a timed-out one that resumes in
+its own session (#46122). Either works on instructions alone only if the launch record says that the Agent before it did,
+the setting is still `prompt` (`FollowReadonlyMode`) and nobody approved the task on a card (below); one that takes over
+then gets the first-message constraint too. A session resumed with protection is recorded as protected, so switching back
+to `prompt` later does not loosen the next Agent. Without a launch record a new Agent is enforced when the stopped one
+reported `plan`, as every protected session does, and a resumed session keeps what its node remembers.
+
+An owner's card is a limit (#46122). It names one permission, `plan` for read-only work, and an Agent on instructions alone
+may run in a wider one. Once the owner started a task from its card, handed it over or granted its launch, every Agent that
+goes on with it is therefore enforced under either setting: one that takes over, a session that resumes and a read-only
+pipeline stage (`permconfirm.ReadonlyMode`). The task's own first Agent still follows the setting and starts in the `plan`
+its card named. A plan that cannot be read counts as approved.
 
 A task dispatched again with `continues` is a start of its own and follows the setting of the moment, and so does a child
 from `task_spawn`. Read-only pipeline stages follow it as each one starts ([collaboration roles](collaboration-roles.md)).

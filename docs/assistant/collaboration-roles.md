@@ -144,7 +144,9 @@ stage message is what tells them not to edit or commit. Claude Code then runs in
 read-only `plan` sandbox for a read-only role and in `default` for a writable role on a review or verify stage. Once the
 setting is back to `sandbox`, a later stage starts a new Agent instead of reusing a session that runs on instructions alone.
 The setting never loosens a stage whose role is only limited to `permission_mode: plan`: its Agent is not told that the work
-is read-only. The `task_plan` receipt of a read-only pipeline names no mode: each stage settles its own.
+is read-only. Nor does it loosen a pipeline the owner started from its card: the card names one mode, that of the first
+stage, and no read-only stage may run in a wider one. Only the first stage of a pipeline that is read-only as a whole still
+follows the setting, and runs in the `plan` its card named. The `task_plan` receipt of a read-only pipeline names no mode: each stage settles its own.
 
 **A stage that did not start goes to the task's supervisor**, within half a minute and also after a restart
 (`server/internal/assistant/rolepipeline/auto_hand_over.go`). It is the owner's own hand-over, made by the manager: the

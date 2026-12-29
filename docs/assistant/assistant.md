@@ -441,8 +441,8 @@ the existing settings approval, main/direction scope and durable relay, and fina
 
 The same endpoint exposes `readonly_mode`, also available in Web Settings and `persona_settings` as
 `assistant.readonly_mode`. It applies when a read-only task starts, retries or is continued, and to each read-only stage of
-a pipeline. Work that began with protection keeps it until the assistant dispatches it again ([to-dos](todos.md),
-"Read-only planned tasks").
+a pipeline. Work that began with protection keeps it until the assistant dispatches it again, and whoever goes on with a
+task the owner started from its card is always protected ([to-dos](todos.md), "Read-only planned tasks").
 
 - `sandbox` (default) enforces read-only access on supported launchers. Codex uses a read-only sandbox, Claude Code uses
   read-only hooks, and Antigravity uses a sandbox where supported.

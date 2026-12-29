@@ -192,6 +192,12 @@ func dispatchReadonlyTask(t *testing.T, s *assistant.Service, h *noReportChannel
 	if err != nil {
 		t.Fatalf("readonly task_plan failed: %v (%s)", err, out)
 	}
+	return waitReadonlyWorker(t, s, h, title, startsBefore)
+}
+
+// waitReadonlyWorker waits until the task titled title started its Agent, after startsBefore others, and links it.
+func waitReadonlyWorker(t *testing.T, s *assistant.Service, h *noReportChannelHub, title string, startsBefore int) (todoID, sessionID string) {
+	t.Helper()
 	waitWorkspaceCond(t, "readonly worker to start and link", func() bool {
 		if h.cleanupStarts() <= startsBefore {
 			return false

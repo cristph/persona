@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -23,6 +24,39 @@ func readonlyModeOf(v Settings) string {
 		return readonlyPrompt
 	}
 	return readonlySandbox
+}
+
+// ownerApproved reports whether the owner started t themselves or granted its launch, on a card that named its mode.
+func (t *PlanTask) ownerApproved() bool {
+	return t.OwnerStarted || t.PermissionConfirmation != nil || t.ExecutionDecisionID != ""
+}
+
+// startReadonlyMode is the readonly_mode t's own start follows. A plain task starts in the mode its card named, and so
+// does the first stage of a pipeline that is read-only as a whole. No other read-only stage does (#46122).
+func (t *PlanTask) startReadonlyMode(setting string) string {
+	if !t.roleInitial {
+		return setting
+	}
+	cardMode := ""
+	if t.PermissionConfirmation != nil {
+		cardMode = t.PermissionConfirmation.Effective
+	}
+	return permconfirm.ReadonlyMode(setting, t.ownerApproved(), cardMode)
+}
+
+// followupReadonlyMode is the readonly_mode for an Agent that goes on with t: a replacement, a resumed session or a
+// later pipeline stage. A plan that cannot be read may have been approved.
+func (s *Service) followupReadonlyMode(ctx context.Context, t Todo) string {
+	setting := readonlyModeOf(s.settings(ctx))
+	if setting == readonlySandbox {
+		return setting
+	}
+	p, i, err := s.findPlanAssignment(ctx, t, nil)
+	approved := err != nil || t.PlanID != ""
+	if err == nil && p != nil {
+		approved = p.Tasks[i].ownerApproved()
+	}
+	return permconfirm.ReadonlyMode(setting, approved, "")
 }
 
 func (s *Service) setReadonlyMode(ctx context.Context, raw json.RawMessage) (*ownChange, error) {

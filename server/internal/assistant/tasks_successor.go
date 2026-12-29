@@ -80,7 +80,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if err != nil {
 		return proto.Session{}, err
 	}
-	resolved = resolved.FollowReadonlyMode(prev, readonlyModeOf(s.settings(sctx)))
+	resolved = resolved.FollowReadonlyMode(prev, s.followupReadonlyMode(sctx, t))
 	if err := s.checkReplacement(sctx, confirmed, m, resolved, fit, last.Cwd); err != nil {
 		return proto.Session{}, err
 	}

@@ -222,8 +222,9 @@ func TestConfirmedReadonlyPipelineStarts(t *testing.T) {
 	}
 }
 
-// confirm is the owner's Start on a plan's card, with the permissions the card shows.
-func (e *rolePermEnv) confirm(t *testing.T, planID string) {
+// confirm is the owner's Start on a plan's card, with the permissions the card shows. It returns the mode the card
+// named for the plan's only task.
+func (e *rolePermEnv) confirm(t *testing.T, planID string) string {
 	t.Helper()
 	post := func(op, body string) []byte {
 		t.Helper()
@@ -240,10 +241,69 @@ func (e *rolePermEnv) confirm(t *testing.T, planID string) {
 	var card struct {
 		Permissions json.RawMessage `json:"permissions"`
 	}
+	var shown []assistantwire.TaskPermissionPreview
 	if err := json.Unmarshal(post("preview", `{}`), &card); err != nil {
 		t.Fatal(err)
 	}
+	if err := json.Unmarshal(card.Permissions, &shown); err != nil || len(shown) != 1 {
+		t.Fatalf("the card shows %s, %v", card.Permissions, err)
+	}
 	post("start", `{"permissions":`+string(card.Permissions)+`}`)
+	return shown[0].Effective
+}
+
+// The owner's card names one mode for the whole pipeline: that of its first stage. No read-only stage runs in a wider
+// one without the guard, whatever the setting says, whether the pipeline only reads, writes first or reads first
+// (#46122). Only the first stage of one that is read-only as a whole starts as its card said, in plan.
+func TestReadonlyStagesOfAConfirmedPipelineStayWithinItsCard(t *testing.T) {
+	const look, write, check = "Look into the bug.", "Implement the fix.", "Check the result."
+	for _, mode := range []string{"sandbox", "prompt"} {
+		for _, role := range []string{"claude-ro", "claude-rw", "codex-ro", "codex-rw"} {
+			last := map[string]any{"role": "@" + role, "kind": "investigate", "readonly": true, "prompt": check}
+			for _, tc := range []struct {
+				name, card string
+				readonly   bool // the task as a whole
+				stages     []map[string]any
+			}{
+				{name: "reads", card: proto.ModePlan, readonly: true, stages: []map[string]any{readonlyStage("claude-ro", look), last}},
+				{name: "writes first", card: "acceptEdits", stages: []map[string]any{{"role": "@claude-rw", "kind": "custom", "prompt": write}, last}},
+				{name: "reads first", card: proto.ModePlan, stages: []map[string]any{readonlyStage("claude-ro", look), {"role": "@claude-rw", "prompt": write}, last}},
+			} {
+				t.Run(strings.Join([]string{mode, role, tc.name}, "/"), func(t *testing.T) {
+					t.Parallel()
+					env := newReadonlyModeEnv(t, mode)
+					task := pipelineTask(tc.stages...)
+					task["owner_step"] = "outward" // the owner's to start, except under full access
+					if tc.readonly {
+						task["readonly"], task["goal"] = true, "Learn why the build fails"
+					}
+					env.setting(t, `{"default_permission_mode":"acceptEdits"}`)
+					if named := env.confirm(t, env.plan(t, "conv1", task)); named != tc.card {
+						t.Fatalf("the card names %s, want %s", named, tc.card)
+					}
+					for n, stage := range tc.stages {
+						start := env.waitTaker(t, stage["prompt"].(string))
+						if stage["prompt"] == write {
+							if start["enforce_readonly"] == true || start["permission_mode"] != "acceptEdits" {
+								t.Errorf("writable stage = %v, want it in acceptEdits", start)
+							}
+						} else if enforced := start["enforce_readonly"] == true; !enforced && (n > 0 || !tc.readonly || mode == "sandbox") {
+							t.Errorf("read-only stage %d runs in %v without the guard", n+1, start["permission_mode"])
+						} else if !enforced && start["permission_mode"] != tc.card {
+							t.Errorf("read-only stage %d runs in %v, want the %s its card named", n+1, start["permission_mode"], tc.card)
+						}
+						if n+1 < len(tc.stages) {
+							report := readonlyReport("claude-ro")
+							if stage["prompt"] == write {
+								report = map[string]any{"kind": "done", "text": "Fix implemented.", "head": strings.Repeat("b", 40), "findings": []string{}}
+							}
+							env.reportStageDone(t, fmt.Sprintf("rp-sess-%d", n+1), report)
+						}
+					}
+				})
+			}
+		}
+	}
 }
 
 // A read-only stage that waited in the queue for its computer follows the setting when it starts at last (#46122).

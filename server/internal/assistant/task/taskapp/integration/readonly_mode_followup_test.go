@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -249,6 +250,29 @@ func TestReadonlyReplacementOnAnotherRuntime(t *testing.T) {
 	}
 }
 
+// continueTimedOut lets the task's Agent run into its time limit, restarts the hub, and returns the parameters of start
+// n, the same session going on once the owner retries the task.
+func (e *readonlyModeEnv) continueTimedOut(t *testing.T, todoID, sessionID string, n int) map[string]any {
+	t.Helper()
+	rows, err := e.store.ListTodoSupervision(t.Context())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("supervision rows = %+v, %v", rows, err)
+	}
+	rows[0].State = "timed_out"
+	if err := e.store.PutTodoSupervision(t.Context(), rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	e.stop(sessionID, proto.StopTimeout)
+	e.restart()
+	requireCleanupHTTP(t, e.svc, http.MethodPost, "/api/v1/todos/"+todoID+"/retry", nil)
+	waitWorkspaceCond(t, "the session to resume", func() bool { return e.hub.cleanupStarts() == n+1 })
+	next := e.start(n)
+	if next["resume_session_id"] != sessionID {
+		t.Fatalf("continued %v, want the task's own session %s", next["resume_session_id"], sessionID)
+	}
+	return next
+}
+
 // Continuing a timed-out read-only task resumes its own session, also after the hub restarted. The node keeps a
 // session restricted once told to, so one wrong enforce_readonly would stay for good, and an Agent that takes over from
 // a session once restricted is too, even if the setting was loosened again (#46122).
@@ -259,24 +283,8 @@ func TestReadonlyTimedOutContinueFollowsReadonlyMode(t *testing.T) {
 				t.Parallel()
 				e := newReadonlyModeEnv(t, tc.started)
 				todoID, sid := dispatchReadonlyTask(t, e.svc, e.hub, "Audit the build", launcher, nil)
-				rows, err := e.store.ListTodoSupervision(t.Context())
-				if err != nil || len(rows) != 1 {
-					t.Fatalf("supervision rows = %+v, %v", rows, err)
-				}
-				rows[0].State = "timed_out"
-				if err := e.store.PutTodoSupervision(t.Context(), rows[0]); err != nil {
-					t.Fatal(err)
-				}
-				e.stop(sid, proto.StopTimeout)
-				e.restart()
 				e.setMode(t, tc.now)
-				requireCleanupHTTP(t, e.svc, http.MethodPost, "/api/v1/todos/"+todoID+"/retry", nil)
-				waitWorkspaceCond(t, "the session to resume", func() bool { return e.hub.cleanupStarts() == 2 })
-
-				next := e.start(1)
-				if next["resume_session_id"] != sid {
-					t.Fatalf("continued %v, want the task's own session %s", next["resume_session_id"], sid)
-				}
+				next := e.continueTimedOut(t, todoID, sid, 1)
 				assertReadonlyStart(t, "first Agent", e.start(0), tc.first)
 				assertReadonlyStart(t, "resumed session", next, tc.next)
 
@@ -285,6 +293,66 @@ func TestReadonlyTimedOutContinueFollowsReadonlyMode(t *testing.T) {
 				e.stop(sid, "")
 				assertReadonlyStart(t, "Agent after the resumed session", e.replace(t, todoID, 2), tc.next)
 			})
+		}
+	}
+}
+
+// startFromCard plans a read-only task that waits for its owner, who starts it from its card.
+func (e *readonlyModeEnv) startFromCard(t *testing.T, title string, by map[string]any) (todoID, sessionID string) {
+	t.Helper()
+	// Under full access the task would not wait.
+	requireCleanupHTTP(t, e.svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]string{"default_permission_mode": "acceptEdits"})
+	task := map[string]any{"title": title, "goal": "Learn why the build fails", "role": "worker", "machine": "box", "cwd": "/code/app",
+		"workspace": "none", "why": "box has the repository", "prompt": "Inspect the repository read-only.", "readonly": true, "owner_step": "outward"}
+	maps.Copy(task, by)
+	out, err := runToolJSON(t, e.svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
+	planID := cleanupPlanID.FindString(out)
+	if err != nil || planID == "" || e.hub.cleanupStarts() != 0 {
+		t.Fatalf("the plan does not wait for its owner: %d starts, %v (%s)", e.hub.cleanupStarts(), err, out)
+	}
+	review, card := previewRow(t, e.svc, planID, map[string]any{})
+	if card.Effective != proto.ModePlan {
+		t.Fatalf("the card names %+v, want plan", card)
+	}
+	permHTTP(t, e.svc, http.MethodPost, "/api/v1/task-plans/"+planID+"/permission-start", map[string]any{"permissions": review.Permissions}, "", http.StatusOK)
+	return waitReadonlyWorker(t, e.svc, e.hub, title, 0)
+}
+
+// A card names plan for read-only work, and the owner approves no more than that. On instructions alone Claude Code
+// runs in full access and Codex in its default mode, so whoever goes on with such a task is enforced under either
+// setting: an Agent that takes over, also when nobody knows the mode of the one before it, and a session that resumes
+// after a time-out (#46122).
+func TestReadonlyTaskStartedFromItsCardStaysWithinIt(t *testing.T) {
+	for _, w := range readonlyWorkers {
+		for _, setting := range []string{"sandbox", "prompt"} {
+			for _, then := range []string{"replaced", "replaced, mode unknown", "timed out"} {
+				t.Run(strings.Join([]string{w.name, setting, then}, "/"), func(t *testing.T) {
+					t.Parallel()
+					e := newReadonlyModeEnv(t, setting)
+					by := map[string]any{"launcher": w.launcher}
+					if w.launcher == "" {
+						e.setRoles(t, readonlyWorkerRoles)
+						by = map[string]any{"tier": w.name}
+					}
+					todoID, sid := e.startFromCard(t, "Audit the build", by)
+					assertReadonlyStart(t, "first Agent", e.start(0), setting == "sandbox")
+
+					n := 1
+					if then == "timed out" {
+						resumed := e.continueTimedOut(t, todoID, sid, n)
+						assertReadonlyStart(t, "resumed session", resumed, true)
+						if mode, sent := resumed["permission_mode"]; sent {
+							t.Errorf("the resumed session is asked for %v, want it to keep its mode", mode)
+						}
+						n++
+					}
+					e.stop(sid, "")
+					if then == "replaced, mode unknown" {
+						e.edit(sid, func(c *proto.Session) { c.PermissionMode = "" })
+					}
+					assertReadonlyStart(t, "replacement", e.replace(t, todoID, n), true)
+				})
+			}
 		}
 	}
 }
