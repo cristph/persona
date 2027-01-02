@@ -694,64 +694,51 @@ func waitExtensionUp(t *testing.T, h *Manager, id string) {
 // The owner turns one extension's navigation badge off (package navbadge has the rules): the manager's answers and events
 // say so, under the old names too, it is stored, and uninstalling forgets it.
 func TestOwnerTurnsNavBadgeOff(t *testing.T) {
-	h, store := extensionTestHub(t)
+	const key, path, off = "extensions.nav_badges", "/api/v1/extensions/example-ui/-/nav-badge", `{"enabled": false}`
+	h, store := newTestManager(t), newExtensionStore()
+	h.store = store
+	_ = store.PutSetting(t.Context(), key, "damaged") // at first the manager cannot say what the owner chose
+	startTestExtensions(t, h)
 	mux, phone := h.routes(), deviceToken("dev_phone", roleFull)
 	installDir(t, mux, h.cfg.Token, uiPackage(t))
 	waitExtensionUp(t, h, "example-ui")
-	const key, path, off = "extensions.nav_badges", "/api/v1/extensions/example-ui/-/nav-badge", `{"enabled": false}`
+	h.extensions.badges.Say("example-ui", json.RawMessage(`{"contribution": "nav", "text": "12"}`))
 	stored := func() string {
 		var saved any
 		_, err := store.Setting(t.Context(), key, &saved)
 		return fmt.Sprintf("%v %v", saved, err)
 	}
-	// want: the status and error code, badge_off of its page, whether its nav_badge is true, what is stored
+	// want: the status and error code, badge and badge_off of its page, whether its nav_badge is true, what is stored
 	step := func(path, token, body, want string) {
 		t.Helper()
 		code, out := call(t, mux, "PUT", path, token, body)
 		_, ui := call(t, mux, "GET", "/api/v1/extensions/-/ui?placement=nav_page", phone, "")
 		_, list := call(t, mux, "GET", "/api/v1/extensions", phone, "")
-		got := fmt.Sprintf("%d %v %v %t %s", code, out["code"], ui["ui"].([]any)[0].(map[string]any)["badge_off"],
+		page := ui["ui"].([]any)[0].(map[string]any)
+		got := fmt.Sprintf("%d %v %v %v %t %s", code, out["code"], page["badge"], page["badge_off"],
 			strings.Contains(fmt.Sprint(list), "nav_badge:true"), stored())
 		if got != want {
 			t.Errorf("PUT %s %s: %s, want %s", path, body, got, want)
 		}
 	}
-	step(path, deviceToken("dev_watch", roleAnswer), off, "403 forbidden <nil> true <nil> <nil>")
-	step(path, phone, `{}`, "400 bad_request <nil> true <nil> <nil>")
-	step("/api/v1/extensions/ghost/-/nav-badge", phone, off, "404 not_found <nil> true <nil> <nil>")
-	step("/api/v1/extensions/ego/-/nav-badge", phone, off, "400 no_nav_page <nil> true <nil> <nil>") // it has no page
+	step(path, phone, off, "500 internal <nil> <nil> false damaged <nil>")
+	_ = store.PutSetting(t.Context(), key, nil)
+	step(path, deviceToken("dev_watch", roleAnswer), off, "403 forbidden map[text:12] <nil> true <nil> <nil>")
+	step(path, phone, `{}`, "400 bad_request map[text:12] <nil> true <nil> <nil>")
+	step("/api/v1/extensions/ghost/-/nav-badge", phone, off, "404 not_found map[text:12] <nil> true <nil> <nil>")
+	step("/api/v1/extensions/ego/-/nav-badge", phone, off, "400 no_nav_page map[text:12] <nil> true <nil> <nil>") // it has no page
 	_ = store.PutSetting(t.Context(), key, "damaged")
-	step(path, phone, off, "500 internal <nil> true damaged <nil>")
+	step(path, phone, off, "500 internal map[text:12] <nil> true damaged <nil>")
 	_ = store.PutSetting(t.Context(), key, map[string]any{})
-	step(path, phone, off, "200 <nil> true false map[off:map[example-ui:true]] <nil>")
-	h.extensions.badges.Say("example-ui", json.RawMessage(`{"contribution": "nav", "text": "12"}`))
+	step(path, phone, off, "200 <nil> map[text:12] true false map[off:map[example-ui:true]] <nil>")
+	h.extensions.badges.Say("example-ui", json.RawMessage(`{"contribution": "nav", "text": "13"}`))
 	told, old := hubOf(h).broadcastsOf("extension_ui"), hubOf(h).broadcastsOf("plugin_ui")
 	for _, last := range []map[string]any{told[len(told)-1], old[len(old)-1]} {
-		if got := fmt.Sprintf("%v %v %v", last["id"], last["badge"], last["badge_off"]); got != "nav map[text:12] true" {
+		if got := fmt.Sprintf("%v %v %v", last["id"], last["badge"], last["badge_off"]); got != "nav map[text:13] true" {
 			t.Errorf("%v: %s", last["type"], got)
 		}
 	}
 	if err := h.extensions.reg.Uninstall(t.Context(), "example-ui", true, "owner"); err != nil || stored() != "map[] <nil>" {
 		t.Errorf("after uninstalling (%v): %s", err, stored())
 	}
-
-	// While the store cannot say what the owner chose, the pages are listed, without a badge that may be off.
-	unread := newTestManager(t)
-	unread.store = newExtensionStore()
-	_ = unread.store.PutSetting(t.Context(), key, "damaged")
-	startTestExtensions(t, unread)
-	installDir(t, unread.routes(), unread.cfg.Token, uiPackage(t))
-	waitExtensionUp(t, unread, "example-ui")
-	unread.extensions.badges.Say("example-ui", json.RawMessage(`{"contribution": "nav", "text": "12"}`))
-	listed := func(want string) {
-		t.Helper()
-		code, out := call(t, unread.routes(), "GET", "/api/v1/extensions/-/ui?placement=nav_page", phone, "")
-		nav, _ := out["ui"].([]any)[0].(map[string]any)
-		if got := fmt.Sprintf("%d %v %v %v", code, nav["id"], nav["badge"], nav["badge_off"]); got != want {
-			t.Errorf("listed: %s, want %s", got, want)
-		}
-	}
-	listed("200 nav <nil> <nil>")
-	_ = unread.store.PutSetting(t.Context(), key, map[string]any{"off": map[string]bool{"example-ui": true}})
-	listed("200 nav map[text:12] true")
 }
