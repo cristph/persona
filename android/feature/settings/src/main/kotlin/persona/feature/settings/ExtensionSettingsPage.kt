@@ -69,7 +69,7 @@ internal fun ExtensionSettingsPage(
         if (navBadge != null) {
             item("nav-badge") {
                 JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.s)) {
-                    JSwitchRow(stringResource(R.string.settings_ext_nav_badge), navBadge, onNavBadge, enabled = !busy)
+                    JSwitchRow(stringResource(R.string.settings_ext_nav_badge), navBadge, onNavBadge, enabled = !busy && !updates.checking)
                 }
             }
             item("nav-badge-note") { HostSettingsNote(stringResource(R.string.settings_ext_nav_badge_footer)) }

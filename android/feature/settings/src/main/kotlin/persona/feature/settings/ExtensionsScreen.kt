@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import persona.core.domain.secrets.hasEnabledSecretProvider
@@ -368,11 +369,11 @@ fun ExtensionPage(
     // A pack's members by their installed names, on its page and in its dialogs (#4122); read only for a pack.
     val memberNames = rememberExtensionNames(api, detail?.extensionPack?.isNotEmpty() == true || state.partial != null)
     ExtensionSettingsPage(detail = detail, memberNames = memberNames, busy = state.busy || state.saving || state.loading || state.loadFailed ||
-        navigation?.navBadgeChoice(owner, extensionId)?.saved == false,
+        navigation?.savesNavBadge(owner, extensionId) == true,
         refreshing = state.loading && detail != null, onBack = onBack, onRefresh = { scope.launch { model.load() } }, updates = state.updates,
         onEnabled = { on -> scope.launch { model.requestEnabled(on) } },
         navBadge = detail?.extension?.navBadge?.let { navigation?.navBadge(owner, extensionId) ?: it },
-        onNavBadge = { on -> scope.launch { model.setNavBadge(on) } },
+        onNavBadge = navBadgeSwitch(model, slots),
         onAutoUpgrade = { on -> scope.launch {
             if (model.setAutoUpgrade(on)) feedback?.notice(res.getString(if (on) R.string.settings_ext_auto_upgrade_on else R.string.settings_ext_auto_upgrade_off))
         } }, onCheck = { scope.launch { model.checkForUpdates() } }, onUpgrade = onUpgrade, onUninstall = { removing = true },
@@ -526,6 +527,24 @@ fun ExtensionPage(
                 removingRule = null
                 scope.launch { if (model.removeHandoffRule(rule)) feedback?.notice(res.getString(R.string.settings_ext_rule_removed)) }
             })
+    }
+}
+
+/**
+ * Turns "Show badge in navigation" on or off from [model]'s page. The owner often leaves at once to look at navigation: with
+ * the page gone or under another tab, a failure is told where they are instead, in the same words, though not on another hub.
+ */
+@Composable
+private fun navBadgeSwitch(model: ExtensionModel, slots: ExtensionSlots?): (Boolean) -> Unit {
+    // Ends with this page, also when it goes on to draw another extension.
+    val scope = key(model) { rememberCoroutineScope() }
+    val visible by rememberUpdatedState(LocalExtensionPageVisible.current)
+    val feedback = LocalAppFeedback.current
+    return { on ->
+        scope.launch {
+            if (!model.setNavBadge(on) && !(isActive && visible) && slots?.shellGone != true)
+                model.takeError()?.let { feedback?.notice(it, FeedbackStyle.Error) }
+        }
     }
 }
 

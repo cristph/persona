@@ -1540,6 +1540,9 @@ internal class ExtensionModel(
         slots?.chooseNavBadge(ExtensionOwners.of(manager), id, on, save) ?: save()
     }
 
+    /** The error, to be told elsewhere: the page does not show it any more. */
+    fun takeError(): String? = state.value.error.also { mutable.update { it.copy(error = null) } }
+
     /**
      * A switch that takes effect at once (a machine of a machine list): the saved configuration with this one value
      * changed goes to the hub with `preserve_entries=1`, so stale immediate writes never clobber entries added

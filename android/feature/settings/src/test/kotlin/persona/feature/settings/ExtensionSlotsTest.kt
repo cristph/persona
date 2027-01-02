@@ -312,6 +312,56 @@ class ExtensionSlotsTest {
         }
     }
 
+    /** Turned off on the hub, but the list read that would show it failed: 13 with the calendar's badges, 1 without. */
+    private suspend fun TestScope.turnedOffUnread(api: FakeSlots): ExtensionSlots {
+        val slots = slots(api)
+        val off = choose(slots, on = false)
+        val read = CompletableDeferred<Unit>().also { api.hold = it }
+        off.complete(true)
+        runCurrent()
+        read.completeExceptionally(IOException("offline"))
+        runCurrent()
+        api.hold = null
+        assertEquals(SlotBadge(1), slots.total)
+        return slots
+    }
+
+    @Test fun aFailedSwitchShowsTheSavedOneBeforeItUntilTheHubSettlesThat() = runTest {
+        for (next in listOf("event", "list")) {
+            val api = FakeSlots(listOf(page("calendar", "agenda", "12"), page("tracker", "open", "1")))
+            val slots = turnedOffUnread(api)
+            val on = choose(slots, on = true)
+            assertEquals(next, SlotBadge(13), slots.total)
+            on.complete(false)
+            runCurrent()
+            assertEquals("$next: the hub still has it off", SlotBadge(1), slots.total)
+            assertEquals(next, false, slots.state.value.navBadge(null, "calendar"))
+            if (next == "event") slots.badge(event("calendar", "agenda", "15", off = false))
+            else {
+                api.places = listOf(page("calendar", "agenda", "15"), page("tracker", "open", "1"))
+                slots.load()
+            }
+            assertEquals(next, SlotBadge(16), slots.total)
+        }
+    }
+
+    @Test fun aSavedSwitchSettledDuringTheNextOneDoesNotComeBack() = runTest {
+        for (next in listOf("event", "list")) {
+            val api = FakeSlots(listOf(page("calendar", "agenda", "12"), page("tracker", "open", "1")))
+            val slots = turnedOffUnread(api)
+            val on = choose(slots, on = true)
+            // Another device turned it on meanwhile.
+            if (next == "event") slots.badge(event("calendar", "agenda", "15", off = false))
+            else {
+                api.places = listOf(page("calendar", "agenda", "15"), page("tracker", "open", "1"))
+                slots.load()
+            }
+            on.complete(false)
+            runCurrent()
+            assertEquals(next, SlotBadge(16), slots.total)
+        }
+    }
+
     @Test fun theEndOfAnEarlierSwitchLeavesALaterOneAlone() = runTest {
         val api = FakeSlots(listOf(page("calendar", "agenda", "12")))
         val slots = slots(api)
