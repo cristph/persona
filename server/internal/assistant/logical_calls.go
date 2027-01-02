@@ -893,20 +893,18 @@ func (s *Service) segmentsEnabled(ctx context.Context) bool {
 // also for a Service a test builds as a literal.
 func (s *Service) larkAgentModel() *larkagentmodel.Component {
 	return assembly.NewLarkAgentModel(s, assembly.LarkAgentModelPorts{
-		ConversationSwitchResolver: s.conversationSwitchResolver,
-		Convswitch:                 s.convswitch,
-		HistoryWake:                s.historyWake,
-		LarkAgentConversation:      s.larkAgentConversation,
-		LarkxChannelOrigin:         s.larkAgentChannelOrigin,
-		LogicalChanged:             func() { s.logicalHistory().LogicalChanged() },
-		LogicalEngine:              s.logicalEngine,
+		LarkAgentConversation: s.larkAgentConversation,
+		LarkxChannelOrigin:    s.larkAgentChannelOrigin,
+		LogicalEngine:         s.logicalEngine,
 		LogicalSendModel: func(ctx context.Context, machine, session string, p map[string]any) (bool, error) {
 			return s.resolveLogicalSendModel(ctx, machine, session, p, i18n.From(ctx), false, false)
 		},
-		Models:             s.models,
-		SegmentsEnabled:    s.segmentsEnabled,
-		SessionEngineAgent: proto.SessionEngineAgent,
-	})
+	}, larkagentmodel.WithCollaborators(
+		s.convswitch,
+		s.models,
+		func() larkagentmodel.HistoryWaker { return s.durableHistory() },
+		func() larkagentmodel.LogicalObserver { return s.logicalHistory() },
+	))
 }
 
 // convswitch gets the conversation switch book on first use, including for a Service a test builds as a literal.
@@ -918,20 +916,8 @@ func (s *Service) convswitch() *convswitch.Component {
 		AccessibleConversationOnMachine: func(ctx context.Context, machine, self, id string) (proto.Session, error) {
 			return s.accessibleConversationOnMachine(ctx, machine, self, id)
 		},
-		AutoFresh: func() convswitch.RotationPolicy {
-			return s.autoFresh()
-		},
-		ConversationSwitch: func() convswitch.ConversationSwitch {
-			if _, ok := s.store().(logicalhistory.LogicalSwitchStore); !ok {
-				return nil
-			}
-			return s.logicalHistory()
-		},
-		ConfirmOutbound:           s.outboundGate().Confirm,
-		ConversationSwitchBlocked: s.conversationSwitchBlocked,
-		DirectionMachine:          s.directionMachineNow,
-		HistoryWake:               s.historyWake,
-		KnownSpace:                s.knownSpace,
+		DirectionMachine: s.directionMachineNow,
+		KnownSpace:       s.knownSpace,
 		LimitFallbackStatus: func(ctx context.Context, item convswitch.ConversationSwitchItem, row proto.Session,
 			fb convswitch.ConversationSwitchFallback) (valid, held bool) {
 			machine, id := item.Machine, item.ConversationID
@@ -940,25 +926,31 @@ func (s *Service) convswitch() *convswitch.Component {
 			return valid, fb.FailedTurnAt.IsZero() &&
 				(s.logicalHistory().ConversationSwitchBusy(machine, id, row) || s.meetingHooks().TurnNow(machine, id))
 		},
-		LimitRestoreNodeOffline: s.limitRestoreNodeOffline,
-		LinkDown: func(err error) bool {
-			linkErr := busError(err)
-			return errors.Is(linkErr, apierr.ErrOffline) || errors.Is(linkErr, rpc.ErrClosed)
-		},
-		LogicalChanged: func() { s.logicalHistory().LogicalChanged() },
 		MachineID: func(ctx context.Context) string {
 			return s.settings(ctx).MachineID
 		},
-		Models:              func() convswitch.SwitchModels { return s.models() },
-		PendingBatchCleared: func(ctx context.Context, id string) { s.resumeSetupRelays(ctx, "", id) },
-		Refusal:             logicalRefusal,
-	}, s.settleLimitFallbacks, s.settleMachineFallbacks, s.autoFresh().Settle))
+	},
+		convswitch.WithCollaborators(
+			func() convswitch.RotationPolicy { return s.autoFresh() },
+			func() convswitch.SwitchModels { return s.models() },
+			func() convswitch.ConversationSwitch {
+				if _, ok := s.store().(logicalhistory.LogicalSwitchStore); !ok {
+					return nil
+				}
+				return s.logicalHistory()
+			},
+			func() convswitch.OutboundConfirmer { return s.outboundGate() },
+			func() convswitch.ExecutionObserver { return s.logicalHistory() },
+			func() convswitch.HistoryWaker { return s.durableHistory() },
+			func(ctx context.Context, id string) { s.resumeSetupRelays(ctx, "", id) },
+		),
+		convswitch.WithPolicies(s.settleLimitFallbacks, s.settleMachineFallbacks, s.autoFresh().Settle),
+	))
 	return s.convswitchComponent.Load()
 }
 
 func (s *Service) conversationSwitchBlocked(machine, id string, row proto.Session, fresh bool) (blocked, needsYou bool) {
-	v := s.logicalHistory().ConversationExecutionView(machine, id, row, fresh)
-	return v.SwitchBlocked(), v.NeedsYou()
+	return s.logicalHistory().ConversationSwitchBlocked(machine, id, row, fresh)
 }
 
 func (s *Service) logicalSwitchRoutes() {
