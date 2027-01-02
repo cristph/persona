@@ -735,11 +735,23 @@ func TestOwnerTurnsNavBadgeOff(t *testing.T) {
 		t.Errorf("after uninstalling (%v): %s", err, stored())
 	}
 
+	// While the store cannot say what the owner chose, the pages are listed, without a badge that may be off.
 	unread := newTestManager(t)
 	unread.store = newExtensionStore()
 	_ = unread.store.PutSetting(t.Context(), key, "damaged")
 	startTestExtensions(t, unread)
-	if code, out := call(t, unread.routes(), "GET", "/api/v1/extensions/-/ui", phone, ""); code != http.StatusInternalServerError {
-		t.Errorf("a list while the choices cannot be read: %d %v", code, out)
+	installDir(t, unread.routes(), unread.cfg.Token, uiPackage(t))
+	waitExtensionUp(t, unread, "example-ui")
+	unread.extensions.badges.Say("example-ui", json.RawMessage(`{"contribution": "nav", "text": "12"}`))
+	listed := func(want string) {
+		t.Helper()
+		code, out := call(t, unread.routes(), "GET", "/api/v1/extensions/-/ui?placement=nav_page", phone, "")
+		nav, _ := out["ui"].([]any)[0].(map[string]any)
+		if got := fmt.Sprintf("%d %v %v %v", code, nav["id"], nav["badge"], nav["badge_off"]); got != want {
+			t.Errorf("listed: %s, want %s", got, want)
+		}
 	}
+	listed("200 nav <nil> <nil>")
+	_ = unread.store.PutSetting(t.Context(), key, map[string]any{"off": map[string]bool{"example-ui": true}})
+	listed("200 nav map[text:12] true")
 }

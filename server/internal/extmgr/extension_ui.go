@@ -175,7 +175,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string, caps extwire.UI
 				place.Placement = "extension_page" // the old paths answer plugin_page (legacyUIPlaces)
 			}
 			if slot.Badge {
-				place.Badge, place.BadgeOff = ps.badges.Of(p, u.ID)
+				place.Badge, place.BadgeOff, _ = ps.badges.Of(p, u.ID)
 			}
 			out = append(out, place)
 		}
@@ -714,10 +714,9 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 				base = gw.base
 			}
 		}
-		// While the owner's choices cannot be read, an app keeps the list it has: this one would count every badge.
-		if err := h.extensions.badges.Load(r.Context()); err != nil && (placement == "" || placement == "nav_page") {
-			writeExtensionResponseError(w, r, http.StatusInternalServerError, "internal", err)
-			return
+		// Asks the store again when it could not say the owner's choices. Until it can, the pages are listed without badges.
+		if err := h.extensions.badges.Load(r.Context()); err != nil {
+			h.logf("extensions: reading which badges count in navigation: %v", err)
 		}
 		caps := principalOf(r.Context()).UICapabilities
 		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(placement, base, discoveryUIPlatform(r), caps))

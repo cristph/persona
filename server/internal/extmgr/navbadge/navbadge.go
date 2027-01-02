@@ -126,24 +126,26 @@ func (b *Badges) Say(id string, params json.RawMessage) {
 // has not sent yet, the hub keeps only a page's newest (bus.BroadcastCoalesceKey), so a choice said once would be lost to
 // the badge after it. Called with telling held.
 func (b *Badges) tellPage(p *extension.Extension, page string) {
-	badge, off := b.Of(p, page)
+	badge, off, known := b.Of(p, page)
 	event := map[string]any{"id": page, "badge": badge}
-	if b.off.Load() != nil {
+	if known {
 		event["badge_off"] = off
 	}
 	b.tell(p.Record.ID, event)
 }
 
-// Of is the badge on the entry of p's page (nil: none), and whether navigation leaves it out.
-func (b *Badges) Of(p *extension.Extension, page string) (badge *extension.Badge, off bool) {
+// Of is the badge on the entry of p's page (nil: none), and whether navigation leaves it out. Not known is while the
+// store cannot say what the owner chose: there is no badge then, as it may be one they turned off.
+func (b *Badges) Of(p *extension.Extension, page string) (badge *extension.Badge, off, known bool) {
+	choices := b.off.Load()
+	if choices == nil {
+		return nil, false, false
+	}
 	if said, ok := b.said.Load(p.Record.ID + "/" + page); ok {
 		now := said.(extension.Badge)
 		badge = &now
 	}
-	if choices := b.off.Load(); choices != nil {
-		off = (*choices)[p.Record.StorageKey()]
-	}
-	return badge, off
+	return badge, (*choices)[p.Record.StorageKey()], true
 }
 
 // Clear forgets an extension's badges: it (re)starts, and says them again.
@@ -179,8 +181,25 @@ func (b *Badges) loadSaving(ctx context.Context) error {
 			}
 		}
 	}
-	b.off.Store(&saved.Off)
+	b.telling.Lock()
+	defer b.telling.Unlock()
+	b.learn(saved.Off)
 	return nil
+}
+
+// learn takes the owner's choices. The badges that extensions said before the store could be read were told as none, so
+// the first choices tell them again. Called with saving and telling held.
+func (b *Badges) learn(off map[string]bool) {
+	if b.off.Swap(&off) != nil {
+		return
+	}
+	b.said.Range(func(k, _ any) bool {
+		id, page, _ := strings.Cut(k.(string), "/")
+		if p := b.installed(id); p != nil {
+			b.tellPage(p, page)
+		}
+		return true
+	})
 }
 
 // Counted is whether p's badges count in navigation: nil for an extension without a page to badge, and while the store
@@ -212,7 +231,7 @@ func (b *Badges) Choose(ctx context.Context, p *extension.Extension, on bool) er
 	}
 	b.telling.Lock()
 	defer b.telling.Unlock()
-	b.off.Store(&off)
+	b.learn(off)
 	// An upgrade meanwhile may have changed its pages. Uninstalled meanwhile, Forget is waiting for saving.
 	if now := b.installed(p.Record.ID); now != nil && now.Record.StorageKey() == key {
 		for _, page := range pages(now) {

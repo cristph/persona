@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"reflect"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -138,7 +140,7 @@ func (m *manager) list() map[string]place {
 	places := map[string]place{}
 	for id, p := range installed {
 		for _, page := range pages(p) {
-			badge, off := m.Of(p, page)
+			badge, off, _ := m.Of(p, page)
 			now := place{Off: off}
 			if badge != nil {
 				now.Badge = badge.Text
@@ -375,6 +377,16 @@ func TestChoiceIsOneExtensionsOfOneManager(t *testing.T) {
 	if on := other.Counted(t.Context(), other.install("calendar", "agenda")); on == nil || !*on {
 		t.Errorf("the same extension in another manager: %v", on)
 	}
+
+	renamed := m.install("agenda-plus", "agenda")
+	renamed.Record.StorageID = "calendar" // its package has a new id and keeps its data
+	m.say("agenda-plus", "agenda", "3")
+	if got := m.list()["agenda-plus/agenda"]; got != (place{"3", true}) {
+		t.Errorf("under its new id: %+v", got)
+	}
+	if err := m.Choose(t.Context(), renamed, true); err != nil || m.list()["agenda-plus/agenda"] != (place{"3", false}) {
+		t.Errorf("turned on under its new id: %v, %+v", err, m.list())
+	}
 }
 
 // Devices that change different extensions at once keep every change, even through two processes of one manager (one
@@ -397,6 +409,68 @@ func TestConcurrentChoicesAreAllKept(t *testing.T) {
 	var saved settings
 	if _, err := store.Setting(t.Context(), settingKey, &saved); err != nil || len(saved.Off) != 24 {
 		t.Fatalf("stored %d of 24 choices, %v", len(saved.Off), err)
+	}
+}
+
+// slowStore answers a moment after it changed, as a database does.
+type slowStore struct{ *memStore }
+
+func (s slowStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+	raw, err := s.memStore.UpdateSetting(ctx, key, edit)
+	aMoment()
+	return raw, err
+}
+
+func aMoment() { time.Sleep(time.Duration(rand.IntN(100)) * time.Microsecond) }
+
+// A badge and the choices of one or two devices at the same time, again and again: afterwards an app that only heard the events,
+// the list and the store agree, so nothing overtook anything on its way.
+func TestConcurrentBadgesAndChoicesAgree(t *testing.T) {
+	store := &memStore{}
+	m := newManager(store)
+	tell := m.Badges.tell
+	m.Serve(m.snapshot, func() Store { return slowStore{store} }, func(id string, event map[string]any) {
+		aMoment() // what it says is settled, and is heard later
+		tell(id, event)
+	}, m.Badges.logf)
+	ids := []string{"calendar", "notes", "tracker"}
+	for _, id := range ids {
+		m.install(id, "page")
+	}
+	if err := m.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app := m.list()
+	for round := range 400 {
+		var wg sync.WaitGroup
+		for _, id := range ids {
+			wg.Go(func() {
+				aMoment()
+				m.say(id, "page", fmt.Sprint(round))
+			})
+			for device := range 1 + round%2 {
+				on := app[id+"/page"].Off == (device == 0) // one turns it over, a second one turns it back
+				wg.Go(func() {
+					if err := m.Choose(t.Context(), m.snapshot(id), on); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+		}
+		wg.Wait()
+		var saved settings
+		if _, err := store.Setting(t.Context(), settingKey, &saved); err != nil {
+			t.Fatal(err)
+		}
+		list := m.list()
+		if app = follow(app, m.told()); !reflect.DeepEqual(app, list) {
+			t.Fatalf("round %d: the events say %+v, the list %+v", round, app, list)
+		}
+		for _, id := range ids {
+			if got := list[id+"/page"]; got != (place{fmt.Sprint(round), saved.Off[id]}) {
+				t.Fatalf("round %d, %s: the list says %+v, the store off=%t", round, id, got, saved.Off[id])
+			}
+		}
 	}
 }
 
@@ -423,25 +497,43 @@ func TestFailedSaveChangesNothing(t *testing.T) {
 	}
 }
 
-// While the store cannot say what the owner chose, nothing says that a badge counts.
-func TestUnknownChoiceIsNotSaidToCount(t *testing.T) {
-	store := &memStore{raw: map[string]json.RawMessage{settingKey: json.RawMessage(`{"off": {"calendar": true}}`)}}
-	store.setFail(errors.New("not reachable yet"))
-	m := newManager(store)
-	p := m.install("calendar", "agenda")
-	if m.Load(t.Context()) == nil {
-		t.Error("a failed read is not reported")
-	}
-	if on := m.Counted(t.Context(), p); on != nil {
-		t.Errorf("unknown: %v", *on)
-	}
-	m.say("calendar", "agenda", "12")
-	if events := m.told(); len(events) != 1 || events[0]["type"] != "extension_ui" || events[0]["badge_off"] != nil {
-		t.Errorf("an event with an unknown choice: %v", events)
-	}
-	store.setFail(nil)
-	if on := m.Counted(t.Context(), p); on == nil || *on {
-		t.Errorf("once it can be read: %v", on)
+// While the store cannot say what the owner chose, no badge is shown: it may be one they turned off. Every badge said
+// meanwhile is told once the store can say, whoever asks it then.
+func TestUnknownChoiceShowsNoBadge(t *testing.T) {
+	for _, ask := range []string{"the list", "another choice"} {
+		store := &memStore{raw: map[string]json.RawMessage{settingKey: json.RawMessage(`{"off": {"calendar": true}}`)}}
+		store.setFail(errors.New("not reachable yet"))
+		m := newManager(store)
+		calendar, tracker := m.install("calendar", "agenda"), m.install("tracker", "open")
+		if m.Load(t.Context()) == nil {
+			t.Error("a failed read is not reported")
+		}
+		if on := m.Counted(t.Context(), calendar); on != nil {
+			t.Errorf("unknown: %v", *on)
+		}
+		m.say("calendar", "agenda", "12")
+		m.say("tracker", "open", "1")
+		if got := m.list(); !reflect.DeepEqual(got, map[string]place{"calendar/agenda": {}, "tracker/open": {}}) {
+			t.Errorf("listed while unknown: %+v", got)
+		}
+		// an app that knows the choice from before keeps it
+		app := follow(map[string]place{"calendar/agenda": {"11", true}, "tracker/open": {"1", false}}, m.told())
+		if !reflect.DeepEqual(app, map[string]place{"calendar/agenda": {"", true}, "tracker/open": {}}) {
+			t.Errorf("told while unknown: %+v", app)
+		}
+
+		store.setFail(nil)
+		err, off := m.Load(t.Context()), false
+		if ask != "the list" {
+			err, off = m.Choose(t.Context(), tracker, false), true
+		}
+		want := map[string]place{"calendar/agenda": {"12", true}, "tracker/open": {"1", off}}
+		if got := m.list(); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s, once it can be read: %+v, %v, want %+v", ask, got, err, want)
+		}
+		if app = follow(app, m.told()); !reflect.DeepEqual(app, want) {
+			t.Errorf("%s: the apps were told %+v, want %+v", ask, app, want)
+		}
 	}
 }
 

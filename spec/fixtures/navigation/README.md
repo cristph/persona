@@ -53,4 +53,4 @@ Which badges of extension pages (`nav_page`) count in navigation once the owner 
 - `expected.entries` is the badge text that navigation may show for `<extension>/<page>`, with `""` for none. A client that draws a word as a dot draws one for any text that is not a number.
 - `expected.total` is the one number (`count`) or dot (`dot`) of a client that adds all pages up, such as on Settings. A client without such a total checks `entries` only.
 
-Run it with `cd server && go test ./internal/extmgr -run TestNavBadgeSharedFixture`, and in each client with the tests that read the file (`grep -rl extension-badges.json web/src android apple harmony`). A new rule needs a case here, a row above, and the same runs.
+Run it with `cd server && go test ./internal/extmgr/navbadge -run TestSharedFixture`, and in each client with the tests that read the file (`grep -rl extension-badges.json web/src android apple harmony`). A new rule needs a case here, a row above, and the same runs.
