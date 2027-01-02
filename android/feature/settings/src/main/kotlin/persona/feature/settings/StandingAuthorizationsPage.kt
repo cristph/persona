@@ -99,7 +99,8 @@ internal fun StandingAuthorizationsPage(
     var personaExpanded by remember(hubId) { mutableStateOf(false) }
     var permSheet by remember(hubId) { mutableStateOf<AgentPermissionSheet?>(null) }
     var policySheet by remember(hubId) { mutableStateOf<PermissionPolicySheet?>(null) }
-    var confirmingFullAccess by remember(hubId) { mutableStateOf(false) }
+    // Confirms for the assistant whose settings are shown: another one's close it.
+    var confirmingFullAccess by remember(agentPermsModel, agentPermsState?.config?.manager) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var selectedId by remember(pinned) { mutableStateOf<String?>(null) }
     var confirming by remember(pinned) { mutableStateOf<StandingAuthorization?>(null) }
@@ -174,6 +175,8 @@ internal fun StandingAuthorizationsPage(
         fun checkApproval() {
             scope.launch { model.pollAgentCommunicationApproval() }
         }
+        // Passed as a lambda, not `::selectUnifiedTier`: references to a local function compare equal whatever they
+        // capture, so a row kept saving to the assistant that was shown before.
         fun selectUnifiedTier(tier: PermissionTier) {
             val current = agentPermsState ?: return
             if (current.saving || tier !in current.unifiedTiers) return
@@ -182,7 +185,7 @@ internal fun StandingAuthorizationsPage(
                 confirmingFullAccess = true
                 return
             }
-            scope.launch { agentPermsModel?.saveUnifiedTier(tier, confirmFullAccess = false) }
+            scope.launch { agentPermsModel?.saveUnifiedTier(tier, confirmFullAccess = false, shown = current) }
         }
         if (wide && selected != null) {
             Row(Modifier.fillMaxSize()) {
@@ -201,7 +204,7 @@ internal fun StandingAuthorizationsPage(
                         onResetRolePermission = { roleId ->
                             scope.launch { agentPermsModel?.saveRolePermission(roleId, null) }
                         },
-                        onSelectUnifiedTier = ::selectUnifiedTier,
+                        onSelectUnifiedTier = { selectUnifiedTier(it) },
                         policyState = policyState,
                         policyActions = policyActions,
                         onReloadAgentPermissions = ::reloadPermissions,
@@ -228,7 +231,7 @@ internal fun StandingAuthorizationsPage(
                 onResetRolePermission = { roleId ->
                     scope.launch { agentPermsModel?.saveRolePermission(roleId, null) }
                 },
-                onSelectUnifiedTier = ::selectUnifiedTier,
+                onSelectUnifiedTier = { selectUnifiedTier(it) },
                 policyState = policyState,
                 policyActions = policyActions,
                 onReloadAgentPermissions = ::reloadPermissions,
@@ -279,7 +282,9 @@ internal fun StandingAuthorizationsPage(
                 onConfirm = {
                     confirmingFullAccess = false
                     scope.launch {
-                        agentPermsModel.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = true)
+                        agentPermsModel.saveUnifiedTier(
+                            PermissionTier.FullAccess, confirmFullAccess = true, shown = agentPermsState,
+                        )
                     }
                 },
             )
