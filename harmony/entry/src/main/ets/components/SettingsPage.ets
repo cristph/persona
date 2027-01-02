@@ -60,6 +60,7 @@ import { UrgentCallSettingsPage } from './UrgentCallSettingsPage';
 import { LabsSettingsPage } from './LabsSettingsPage';
 import { AssistantWatchesPage } from './AssistantWatchesPage';
 import { InboxTwinSettingsPage } from './settings/InboxTwinSettingsPage';
+import { ExtensionNavBadgeSection } from './settings/ExtensionNavBadgeSection';
 import { MachineScreenActionRow } from './settings/MachineScreenActionRow';
 import { isInboxTwinSettingsRoute, parseInboxTwinRouteManager } from '../core/InboxTwinSettings';
 import { IntegrationsV2Page } from './IntegrationsV2Page';
@@ -2944,7 +2945,11 @@ export struct SettingsPage {
         ListItem() { Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('remove')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('remove', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('remove')).bindTips(tr('remove')).onClick(() => this.confirmExtensionRemove()) }
       this.extensionSchedulesSection()
       this.extensionTrustSection()
-      this.extensionNavBadgeSection()
+      if (this.management.extensionNavBadge !== undefined) ListItem() {
+        ExtensionNavBadgeSection({
+          model: this.model, management: this.management, shown: (): boolean => this.mounted && this.active
+        })
+      }.margin({ top: Tokens.spaceS })
       if (this.management.error) ListItem() {
         Text(trError(this.management.error))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
@@ -3498,45 +3503,6 @@ export struct SettingsPage {
         .alignItems(HorizontalAlign.Start)
         .id('extension.trust.card')
       }
-    }
-  }
-
-  @Builder extensionNavBadgeSection() {
-    if (this.management.extensionNavBadge !== undefined) {
-      ListItem() {
-        Row({ space: Tokens.spaceS }) {
-          Column({ space: Tokens.spaceXxs }) {
-            Text(tr('extension_nav_badge_title'))
-              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyUi'))
-              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.ink)
-            Text(tr('extension_nav_badge_detail'))
-              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
-              .fontColor(Colors.secondary)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.management.extensionNavBadgeOn() })
-            .selectedColor(Colors.positive)
-            .enabled(!this.management.extensionNavBadgeSaving() && this.model.connected &&
-              this.model.viewerRole !== 'answer_only' && this.model.viewerRole !== 'read_only')
-            .accessibilityText(tr('extension_nav_badge_title'))
-            .onChange((on: boolean) => {
-              if (on === this.management.extensionNavBadgeOn()) return;
-              void this.management.setExtensionNavBadge(this.model, on, (): boolean => this.mounted && this.active,
-                (error: string): void => toastCenter.error(trError(error)));
-            })
-            .id('extension.nav_badge')
-        }
-        .width('100%')
-        .padding(Tokens.spaceM)
-        .backgroundColor(Colors.surface)
-        .borderRadius(PhoneStyle.cardRadius)
-        .id('extension.nav_badge.card')
-      }.margin({ top: Tokens.spaceS })
     }
   }
 

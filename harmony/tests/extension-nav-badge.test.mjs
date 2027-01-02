@@ -543,13 +543,12 @@ test('a save still settles after its page has closed', async () => {
 });
 
 // Runs the component code itself: ArkUI blocks become calls that record what would be drawn.
-function draw(source, self, scope) {
+function draw(source, self, scope, parents = [{ children: [] }]) {
   for (let match; (match = /\b(ListItem|Row|Column)\(((?:[^()]|\([^()]*\))*)\) \{/.exec(source));) {
     let end = match.index + match[0].length;
     for (let depth = 1; depth; end++) depth += source[end] === '{' ? 1 : source[end] === '}' ? -1 : 0;
     source = `${source.slice(0, match.index)}${match[1]}(() => {${source.slice(match.index + match[0].length, end - 1)}})${source.slice(end)}`;
   }
-  const root = { children: [] }, parents = [root];
   const component = name => (...args) => {
     const node = { name, args, children: [] };
     parents.at(-1).children.push(node);
@@ -562,15 +561,18 @@ function draw(source, self, scope) {
     SymbolGlyph: component('SymbolGlyph'), Tokens: any, Colors: any, PhoneStyle: any, FontWeight: any, HorizontalAlign: any, VerticalAlign: any, TextOverflow: any,
     ToggleType: any, $r: any, extensionIcon: any, tr: key => key, ...scope };
   new Function(...Object.keys(names), 'return ' + stripTypeScriptTypes(`(function () {${source}})`))(...Object.values(names)).call(self);
-  return root;
+  return parents[0];
 }
 const component = name => readFileSync(new URL(`../entry/src/main/ets/components/${name}.ets`, import.meta.url), 'utf8');
 const all = (node, name) => node.children.flatMap(child => [...child.name === name ? [child] : [], ...all(child, name)]);
 function drawSwitch(settings, model, page = {}) {
-  const source = component('SettingsPage'), start = source.indexOf('@Builder extensionNavBadgeSection() {\n');
-  assert.ok(start > 0);
-  const body = source.slice(source.indexOf('\n', start), source.indexOf('\n  }\n', start));
-  return draw(body, Object.assign(page, { management: settings, model, env: { fontScale: 1 } }), { toastCenter, trError: key => TEXT[key] });
+  const source = component('SettingsPage'), start = source.indexOf('if (this.management.extensionNavBadge !== undefined) ListItem() {\n');
+  const section = component('settings/ExtensionNavBadgeSection'), build = section.indexOf('build() {\n') + 9, parents = [{ children: [] }];
+  assert.ok(start > 0 && build > 9);
+  return draw(source.slice(start, source.indexOf('\n      }.margin(', start) + 8), Object.assign(page, { management: settings, model }), {
+    ExtensionNavBadgeSection: given => draw(section.slice(build, section.lastIndexOf('\n  }\n}')), { ...given, env: { fontScale: 1 } },
+      { toastCenter, trError: key => TEXT[key] }, parents)
+  }, parents);
 }
 function drawRow(directory, entry) {
   const source = component('ExtensionNavigationPage'), start = source.indexOf('ListItem() {'), end = source.indexOf('\n        }).key(', start);
@@ -611,6 +613,6 @@ test('the row in settings switches the badge, and waits for a save, a connection
   f.client.viewerRole = 'full';
   f.client.connected = false;
   assert.equal(toggle().enabled, false);
-  assert.match(component('SettingsPage'), /this\.extensionTrustSection\(\)\n\s+this\.extensionNavBadgeSection\(\)\n\s+if \(this\.management\.error\) ListItem\(\)/,
+  assert.match(component('SettingsPage'), /this\.extensionTrustSection\(\)\n\s+if \(this\.management\.extensionNavBadge !== undefined\) ListItem\(\) \{[^]{0,240}?\n\s+\}\.margin\(.*\)\n\s+if \(this\.management\.error\) ListItem\(\)/,
     'beside the other switches of the extension, with this page\'s error right below');
 });

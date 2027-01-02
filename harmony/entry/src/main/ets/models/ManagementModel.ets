@@ -5,7 +5,7 @@ import { supportedInterfaceLocale } from '../core/ClientLocale';
 import { ClientModel } from './ClientModel';
 import { chooseNavBadge, dropNavBadge, endNavBadgeRead, navBadgeNow, navBadgeOff, navBadgeSaving, readNavBadge, takeNavBadge } from '../core/ExtensionNavBadge';
 import { sharedNavBadge } from './ExtensionNavBadge';
-import type { ExtensionNavBadge } from './ExtensionNavBadge';
+import type { TracedNavBadgePreference } from './ExtensionNavBadge';
 import { ResourceRow, Wire } from './Wire';
 import { normalizeScheduleTags, scheduleTagError } from '../core/ScheduleTags';
 import { mergeScheduleEdit, scheduleCreatePayload, scheduleEditPatch, scheduleReceiptMatches } from '../core/ScheduleEdit';
@@ -221,7 +221,7 @@ export class ManagementModel {
   @Trace extensionDetail: Record<string, Object> = {};
   @Trace extensionDetailMissing: boolean = false;
   /** Undefined hides the switch: the Hub has no such preference, or the extension has no page in navigation. */
-  @Trace extensionNavBadge: ExtensionNavBadge | undefined = undefined;
+  @Trace extensionNavBadge: TracedNavBadgePreference | undefined = undefined;
   @Trace extensionRevision: string = '';
   @Trace extensionConfigConflict: HarmonySettingsConflict | undefined = undefined;
   @Trace extensionConfigFields: ManagementInput[] = [];
@@ -1790,7 +1790,7 @@ export class ManagementModel {
 
   /** The reply can be older than an event already heard, so the list is read again and decides, with the events since. */
   private async confirmExtensionNavBadge(model: ClientModel, connection: number, scope: string, id: string,
-    preference: ExtensionNavBadge, choice: number): Promise<void> {
+    preference: TracedNavBadgePreference, choice: number): Promise<void> {
     if (model.owns(connection, scope)) {
       const began = navBadgeNow();
       const list = await this.call(model, '/api/v1/extensions/-/ui?placement=nav_page').catch((): Record<string, Object> => ({}));

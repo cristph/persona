@@ -6,7 +6,7 @@ import type { ExtensionUploadSpec } from '../core/ExtensionPageUploads';
 import { parseSidePanelPlaces } from '../core/ExtensionSidePanel';
 import type { ExtensionSidePanelPlace } from '../core/ExtensionSidePanel';
 import { sharedNavBadge } from './ExtensionNavBadge';
-import type { ExtensionNavBadge } from './ExtensionNavBadge';
+import type { TracedNavBadgePreference } from './ExtensionNavBadge';
 import type { ResourceRow } from './Wire';
 import { Wire } from './Wire';
 import { extensionCatalogueEvent, extensionIdentity, extensionSidePanelSlotsPath, extensionSlotsPath, hasExtensionSlots, extensionUIEvent } from './Compatibility';
@@ -27,13 +27,13 @@ export class ExtensionNavigationEntry {
   readonly key: string;
   readonly extensionId: string;
   readonly uiId: string;
-  readonly preference: ExtensionNavBadge;
+  readonly preference: TracedNavBadgePreference;
   @Trace title: string = '';
   /** As the extension set it. What navigation shows is `navigationBadge()`. */
   @Trace badge: string = '';
   @Trace icon: string = '';
   upload?: ExtensionUploadSpec = undefined;
-  constructor(key: string, extensionId: string, uiId: string, preference: ExtensionNavBadge) {
+  constructor(key: string, extensionId: string, uiId: string, preference: TracedNavBadgePreference) {
     this.key = key; this.extensionId = extensionId; this.uiId = uiId; this.preference = preference;
   }
   navigationBadge(): string { return navigationBadge(this.badge, navBadgeOff(this.preference)); }

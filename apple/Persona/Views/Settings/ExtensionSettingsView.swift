@@ -99,13 +99,14 @@ struct ExtensionSettingsView<Configuration: View, AdvancedInformation: View>: Vi
     @ViewBuilder private var navigationBadge: some View {
         if let on = page.navBadge {
             Section {
-                Toggle(isOn: Binding(get: { on }, set: { on in Task { await page.setNavBadge(on) } })) {
-                    Text("Show badge in navigation").lineLimit(1)
-                }
+                SettingsSwitchRow(
+                    title: String(localized: "Show badge in navigation"),
+                    detail: String(localized: "When off, navigation no longer shows or counts this extension's numbers and dots. The setting syncs to devices that use this assistant and support this feature. The extension's pages and notifications don't change."),
+                    symbol: Theme.Icon.sidebar,
+                    accessibilityID: "plugin-nav-badge",
+                    isOn: Binding(get: { on }, set: { on in Task { await page.setNavBadge(on) } })
+                )
                 .disabled(busy || page.changingNavBadge)
-                .accessibilityIdentifier("plugin-nav-badge")
-            } footer: {
-                Text("When off, navigation no longer shows or counts this extension's numbers and dots. The setting syncs to devices that use this assistant and support this feature. The extension's pages and notifications don't change.")
             }
         }
     }

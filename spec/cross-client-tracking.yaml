@@ -3715,3 +3715,4 @@ items:
         - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionSettingsPage.kt
         - harmony/entry/src/main/ets/models/ExtensionNavigation.ets
         - harmony/entry/src/main/ets/components/ExtensionNavigationPage.ets
+        - harmony/entry/src/main/ets/components/settings/ExtensionNavBadgeSection.ets

@@ -109,14 +109,19 @@ function undecided(choices: NavBadgeChoice[], events: BadgeEvent[]) {
   return left.length === choices.length ? choices : left;
 }
 
+/** These choices with a new one first, over an earlier one the hub took and nothing has settled: that one shows again when
+ *  the new one fails. */
+function withNewest(choice: NavBadgeChoice, choices: NavBadgeChoice[]) {
+  return [choice, ...choices.filter((c) => c.extension !== choice.extension || c.saved)];
+}
+
 /** Draws an extension's "Show badge in navigation" as chosen, and returns what to call with whether the hub took it. The
  *  hub's answer can be older than an event that is already here, so it decides nothing itself: a list asked for after it
  *  does. An answer ends its own choice only, never a later one or, after a new sign-in, one in the new buckets. */
 export function chooseNavBadge(manager: string, extension: string, on: boolean) {
   const bucket = bucketFor(manager);
   const choice: NavBadgeChoice = { extension, on };
-  // Newest first, over an earlier one the hub took and nothing has settled: that one shows again when this one fails.
-  draw(bucket, [choice, ...bucket.snapshot.choices.filter((c) => c.extension !== extension || c.saved)]);
+  draw(bucket, withNewest(choice, bucket.snapshot.choices));
   return (saved: boolean) => {
     // safe mode reads no list: the page's details have the answer
     if (!saved || safeUiPage) return draw(bucket, bucket.snapshot.choices.filter((c) => c !== choice));
