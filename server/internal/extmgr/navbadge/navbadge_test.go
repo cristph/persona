@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"pgregory.net/rapid"
 
@@ -421,7 +420,12 @@ func (s slowStore) UpdateSetting(ctx context.Context, key string, edit func(json
 	return raw, err
 }
 
-func aMoment() { time.Sleep(time.Duration(rand.IntN(100)) * time.Microsecond) }
+// aMoment lets other goroutines go on, now and then for longer.
+func aMoment() {
+	for range rand.IntN(60) {
+		runtime.Gosched()
+	}
+}
 
 // A badge and the choices of one or two devices at the same time, again and again: afterwards an app that only heard the events,
 // the list and the store agree, so nothing overtook anything on its way.
