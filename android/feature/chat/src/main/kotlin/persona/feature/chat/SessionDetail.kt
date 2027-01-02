@@ -35,7 +35,7 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
     }
     // The queue's name goes with the queue it came with. A failed read since then counts until that queue is named again.
     val named = held?.capabilities?.takeIf {
-        it.queueUnverified && !it.queueRevision.isNullOrEmpty() && it.queueRevision == queuedSource?.capabilities?.queueRevision
+        it.queueUnverified == true && !it.queueRevision.isNullOrEmpty() && it.queueRevision == queuedSource?.capabilities?.queueRevision
     } ?: queuedSource?.capabilities
     val suggestionSource = when {
         row.suggestion != null -> row

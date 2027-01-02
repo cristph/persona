@@ -527,7 +527,7 @@ data class SessionCapabilities(
      */
     @SerialName("queue_revision") val queueRevision: String? = null,
     /** The node could not read the queue: what is shown may no longer be what waits, so it is not sent from here. */
-    @SerialName("queue_unverified") val queueUnverified: Boolean = false,
+    @SerialName("queue_unverified") val queueUnverified: Boolean? = null,
     /**
      * A model picked while the Agent works waits for the turn to end instead of being refused (`model_queue`,
      * docs/protocol/protocol.md "Queuing a model change"); null from an older node: the app keeps its busy rule.

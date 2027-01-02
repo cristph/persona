@@ -65,7 +65,7 @@ fun Session.keepingDetails(old: Session?): Session {
 fun SessionCapabilities.keepingQueueName(shown: SessionCapabilities?): SessionCapabilities {
     val name = shown?.queueRevision.orEmpty()
     val unread = shown?.queueUnverified == true && (name.isEmpty() || queueRevision != name)
-    return copy(queueRevision = shown?.queueRevision, queueUnverified = queueUnverified || unread)
+    return copy(queueRevision = shown?.queueRevision, queueUnverified = if (unread) true else queueUnverified)
 }
 
 /**

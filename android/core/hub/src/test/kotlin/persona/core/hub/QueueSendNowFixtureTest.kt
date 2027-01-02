@@ -31,7 +31,7 @@ class QueueSendNowFixtureTest(private val name: String, private val fixture: Fix
         val shown = fixture.value.getValue("input").jsonObject.getValue("rows").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
             .reduce { held, row -> row.keepingDetails(held) }
         assertEquals(name, expected.getValue("shows").jsonArray.map { it.jsonPrimitive.content }, shown.queued)
-        assertEquals(name, !expected.getValue("offered").jsonPrimitive.boolean, shown.capabilities?.queueUnverified)
+        assertEquals(name, !expected.getValue("offered").jsonPrimitive.boolean, shown.capabilities?.queueUnverified == true)
         val request = expected["request"] ?: return@runBlocking
         MockWebServer().use { server ->
             val http = OkHttpClient()
