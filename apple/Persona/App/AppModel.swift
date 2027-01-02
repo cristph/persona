@@ -2885,9 +2885,9 @@ final class AppModel {
             if !op.isActive { ExtensionDeclarations.changed() }
         case .extensionAuth(let id, let auth, let manager):
             if isHub { ExtensionAuthStore.shared.received(id, auth, manager: pushedBy(manager)) }
-        case .pluginBadge(let plugin, let id, let badge, let manager):
+        case .pluginBadge(let plugin, let id, let badge, let badgeOff, let manager):
             if isHub {
-                ExtensionSlots.shared.received(plugin: plugin, id: id, badge: badge, group: group, manager: pushedBy(manager))
+                ExtensionSlots.shared.received(plugin: plugin, id: id, badge: badge, badgeOff: badgeOff, group: group, manager: pushedBy(manager))
             }
         case .webBundleRevoked: break // Delivered directly to pages on this connection.
         case .extensionInvalidate(let ext, let id):
