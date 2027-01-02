@@ -70,6 +70,16 @@ class QueueSendNowOfferTest {
         check(case, shown!!)
     }
 
+    /** No name is not the same name: an agent that names no queue is offered again with its next complete row. */
+    @Test fun anUnreadQueueWithoutANameDoesNotOutliveItsRow() {
+        val case = cases.first { it.getValue("name").jsonPrimitive.content == "an_older_node_gets_the_request_it_knows" }
+        val read = rows(case).last()
+        val unread = read.copy(queued = null, capabilities = read.capabilities?.copy(queueUnverified = true))
+        val shown = sessionWithDetail(read.copy(queued = null, waiting = true), unread, null, read)
+        assertEquals(read.queued, shown.queued)
+        assertTrue(shown.sendsQueueNow)
+    }
+
     /** A resumed agent's receipt may leave the queue out: the one kept from before keeps its own name. */
     @Test fun aResumedAgentsQueueKeepsItsOwnName() {
         val case = cases.first { it.getValue("name").jsonPrimitive.content == "a_summary_does_not_rename_the_queue_it_leaves_out" }
