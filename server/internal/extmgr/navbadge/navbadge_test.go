@@ -501,14 +501,15 @@ func TestFailedSaveChangesNothing(t *testing.T) {
 	}
 }
 
-// While the store cannot say what the owner chose, no badge is shown: it may be one they turned off. Every badge said
-// meanwhile is told once the store can say, whoever asks it then.
+// While the store cannot say what the owner chose, no badge is shown: it may be one they turned off. Every page the apps
+// heard or listed meanwhile is told once the store can say, whoever asks it then.
 func TestUnknownChoiceShowsNoBadge(t *testing.T) {
 	for _, ask := range []string{"the list", "another choice"} {
-		store := &memStore{raw: map[string]json.RawMessage{settingKey: json.RawMessage(`{"off": {"calendar": true}}`)}}
+		store := &memStore{raw: map[string]json.RawMessage{settingKey: json.RawMessage(`{"off": {"calendar": true, "notes": true}}`)}}
 		store.setFail(errors.New("not reachable yet"))
 		m := newManager(store)
 		calendar, tracker := m.install("calendar", "agenda"), m.install("tracker", "open")
+		m.install("notes", "page") // says nothing
 		if m.Load(t.Context()) == nil {
 			t.Error("a failed read is not reported")
 		}
@@ -517,13 +518,15 @@ func TestUnknownChoiceShowsNoBadge(t *testing.T) {
 		}
 		m.say("calendar", "agenda", "12")
 		m.say("tracker", "open", "1")
-		if got := m.list(); !reflect.DeepEqual(got, map[string]place{"calendar/agenda": {}, "tracker/open": {}}) {
-			t.Errorf("listed while unknown: %+v", got)
+		listed := m.list()
+		if !reflect.DeepEqual(listed, map[string]place{"calendar/agenda": {}, "tracker/open": {}, "notes/page": {}}) {
+			t.Errorf("listed while unknown: %+v", listed)
 		}
-		// an app that knows the choice from before keeps it
-		app := follow(map[string]place{"calendar/agenda": {"11", true}, "tracker/open": {"1", false}}, m.told())
-		if !reflect.DeepEqual(app, map[string]place{"calendar/agenda": {"", true}, "tracker/open": {}}) {
-			t.Errorf("told while unknown: %+v", app)
+		heard := m.told()
+		// one app has the list from now, another one knows the choices from before and keeps them
+		app, older := follow(listed, heard), follow(map[string]place{"calendar/agenda": {"11", true}, "tracker/open": {"1", false}}, heard)
+		if !reflect.DeepEqual(app, listed) || !reflect.DeepEqual(older, map[string]place{"calendar/agenda": {"", true}, "tracker/open": {}}) {
+			t.Errorf("told while unknown: %+v, %+v", app, older)
 		}
 
 		store.setFail(nil)
@@ -531,7 +534,7 @@ func TestUnknownChoiceShowsNoBadge(t *testing.T) {
 		if ask != "the list" {
 			err, off = m.Choose(t.Context(), tracker, false), true
 		}
-		want := map[string]place{"calendar/agenda": {"12", true}, "tracker/open": {"1", off}}
+		want := map[string]place{"calendar/agenda": {"12", true}, "tracker/open": {"1", off}, "notes/page": {"", true}}
 		if got := m.list(); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s, once it can be read: %+v, %v, want %+v", ask, got, err, want)
 		}

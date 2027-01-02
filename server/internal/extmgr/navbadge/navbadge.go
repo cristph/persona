@@ -47,7 +47,8 @@ type Badges struct {
 	tell      func(extension string, event map[string]any)
 	logf      func(string, ...any)
 
-	said sync.Map // "<extension>/<page>" → extension.Badge
+	said   sync.Map // "<extension>/<page>" → extension.Badge
+	unsure sync.Map // the pages that Of was asked for while off was nil
 
 	saving sync.Mutex                      // one choice at a time is stored, applied and told
 	off    atomic.Pointer[map[string]bool] // settings.Off, never changed in place; nil until the store has said
@@ -135,13 +136,17 @@ func (b *Badges) tellPage(p *extension.Extension, page string) {
 }
 
 // Of is the badge on the entry of p's page (nil: none), and whether navigation leaves it out. Not known is while the
-// store cannot say what the owner chose: there is no badge then, as it may be one they turned off.
+// store cannot say what the owner chose: there is no badge then, as it may be one they turned off, and learn tells it.
 func (b *Badges) Of(p *extension.Extension, page string) (badge *extension.Badge, off, known bool) {
+	key := p.Record.ID + "/" + page
+	if b.off.Load() == nil {
+		b.unsure.Store(key, nil) // before the choices are looked at, so that learn finds it if they are missing below
+	}
 	choices := b.off.Load()
 	if choices == nil {
 		return nil, false, false
 	}
-	if said, ok := b.said.Load(p.Record.ID + "/" + page); ok {
+	if said, ok := b.said.Load(key); ok {
 		now := said.(extension.Badge)
 		badge = &now
 	}
@@ -187,19 +192,20 @@ func (b *Badges) loadSaving(ctx context.Context) error {
 	return nil
 }
 
-// learn takes the owner's choices. The badges that extensions said before the store could be read were told as none, so
-// the first choices tell them again. Called with saving and telling held.
+// learn takes the owner's choices. The first ones are told for every page that the apps heard or listed without, before
+// the store could be read. Called with saving and telling held.
 func (b *Badges) learn(off map[string]bool) {
 	if b.off.Swap(&off) != nil {
 		return
 	}
-	b.said.Range(func(k, _ any) bool {
+	b.unsure.Range(func(k, _ any) bool {
 		id, page, _ := strings.Cut(k.(string), "/")
 		if p := b.installed(id); p != nil {
 			b.tellPage(p, page)
 		}
 		return true
 	})
+	b.unsure.Clear()
 }
 
 // Counted is whether p's badges count in navigation: nil for an extension without a page to badge, and while the store
