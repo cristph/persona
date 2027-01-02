@@ -668,6 +668,8 @@ import PersonaExtensionWire
         await first.value
         #expect(page.navBadge == true && s.total.count == 15 && !page.changingNavBadge)
         #expect(page.navBadgeError?.hasPrefix(String(localized: "Couldn't turn off the navigation badge")) == true)
+        hear(#"{"type":"extension_ui","extension":"calendar","id":"agenda","badge":{"text":"13"},"badge_off":false}"#, s)
+        #expect(page.navBadgeError != nil, "still on")
 
         // Another device turns it off while the next try is on its way.
         let second = Task { await page.setNavBadge(false) }
@@ -677,6 +679,7 @@ import PersonaExtensionWire
         put.finish("")
         await second.value
         #expect(page.navBadge == false && s.total.count == 1, "not what it was before the tap")
+        #expect(page.navBadgeError == nil, "off, as wanted")
         #expect(hub.sent("GET", Self.currentPath).count == 1, "nothing to read the list for")
     }
 

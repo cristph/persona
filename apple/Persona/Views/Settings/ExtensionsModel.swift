@@ -1090,10 +1090,12 @@ nonisolated enum ExtensionSetupTarget: Equatable, Sendable {
     private(set) var loading = false
     private(set) var saving = false
     private(set) var error: String?
-    /// Why the last choice about its navigation badge was not saved, for the switch itself: the page's `error` gives way to
-    /// the extension's own and ends with the next read.
-    private(set) var navBadgeError: String?
-    /// Not once the page was left, for good or for another page or tab: `error` is cleared when it shows again.
+    /// The last choice about its navigation badge that was not saved, and why. For the switch itself: the page's `error`
+    /// gives way to the extension's own and ends with the next read.
+    private var navBadgeFailure: (wanted: Bool, text: String)?
+    /// Not while the switch shows what was wanted, which another device or a later try may have saved.
+    var navBadgeError: String? { navBadgeFailure.flatMap { $0.wanted == navBadge ? nil : $0.text } }
+    /// Not once the page was left, for good or for another page or tab: nobody sees then what it says.
     @ObservationIgnored var onScreen = true
     private(set) var changingContribution: String?
     private(set) var changingEnabled = false
@@ -1310,7 +1312,7 @@ nonisolated enum ExtensionSetupTarget: Equatable, Sendable {
     /// owner often leaves right after the tap, to look at navigation: they are told wherever they are then.
     func setNavBadge(_ on: Bool) async {
         guard navBadge != nil, !changingNavBadge else { return }
-        navBadgeError = nil
+        navBadgeFailure = nil
         let asked = api
         do {
             guard let api = asked else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
@@ -1328,7 +1330,7 @@ nonisolated enum ExtensionSetupTarget: Equatable, Sendable {
             guard asked?.group == now?.group, asked?.config.token == now?.config.token else { return }
             let failed = on ? String(localized: "Couldn't turn on the navigation badge") : String(localized: "Couldn't turn off the navigation badge")
             let text = failed + "\n" + error.localizedDescription
-            if onScreen { navBadgeError = text } else { deps.toast(Toast(text, style: .error)) }
+            if onScreen { navBadgeFailure = (on, text) } else { deps.toast(Toast(text, style: .error)) }
         }
     }
 
