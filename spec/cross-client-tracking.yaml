@@ -640,7 +640,6 @@ items:
         - apple/PersonaTests/QueueSendNowTests.swift
         - android/core/hub/src/test/kotlin/persona/core/hub/QueueSendNowFixtureTest.kt
         - android/feature/chat/src/test/kotlin/persona/feature/chat/QueueSendNowOfferTest.kt
-        - harmony/tests/queue-send-now-revision.test.mjs
   - id: quiet-relay-deliver-now
     title: Deliver kept quiet conversation messages now
     priority: P2
