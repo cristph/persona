@@ -3,23 +3,25 @@
 // settings page, the badge leaves all three without a reload, with what a screen reader says for it; the page stays, a new
 // badge does not bring it back and neither does a reload. With the page under More, More has no mark for it either. Turned
 // on again from the phone, all three show the badge of that moment. `--fail`: a hub that cannot save puts the switch and
-// the badge back and says so, also when the owner left the settings page before it answered. `--old-hub`: a hub from before the setting offers no switch and the badge counts as before.
-// Screenshots of the sidebar and the settings page, on and off, light and dark, wide and phone.
+// the badge back and says so, also when the owner left the settings page before it answered. `--old-hub`: a hub from before
+// the setting offers no switch and the badge counts as before. Screenshots of the sidebar, the rail, the phone's drawer, More
+// and the settings page, on and off, in light, or in dark with `--dark`.
 //
 // Start the mock with MOCK_EXTENSIONS=1 MOCK_NAV_BADGE=1 (MOCK_NAV_BADGE=fail for --fail, without it for --old-hub), and
 // Vite (or `vite preview`) pointing at it (PERSONA_HUB_URL).
-// node web/e2e/extension-nav-badge.mjs <loopback web URL> <artifact directory> --hub <loopback mock hub URL> [--fail | --old-hub] [Chromium executable]
+// node web/e2e/extension-nav-badge.mjs <loopback web URL> <artifact directory> --hub <loopback mock hub URL> [--fail | --old-hub] [--dark] [Chromium executable]
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 
 const args = process.argv.slice(2);
+const theme = args.includes("--dark") ? "dark" : "light";
 const mode = args.includes("--fail") ? "fail" : args.includes("--old-hub") ? "old-hub" : "";
 const mockHub = args.includes("--hub") ? args.splice(args.indexOf("--hub"), 2)[1] : undefined;
 const [base, shots, executable] = args.filter((a) => !a.startsWith("--"));
 const loopback = (url) => /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(url ?? "");
 if (!shots || !loopback(base) || !loopback(mockHub)) {
-  console.error("usage: node web/e2e/extension-nav-badge.mjs <loopback web URL> <artifact directory> --hub <loopback mock hub URL> [--fail | --old-hub] [Chromium executable]");
+  console.error("usage: node web/e2e/extension-nav-badge.mjs <loopback web URL> <artifact directory> --hub <loopback mock hub URL> [--fail | --old-hub] [--dark] [Chromium executable]");
   process.exit(2);
 }
 mkdirSync(shots, { recursive: true });
@@ -49,7 +51,7 @@ const hub = (p, method, path, body) =>
 const badge = async (text) => check(`the mock took the badge ${text}`, (await fetch(`${mockHub.replace(/\/$/, "")}/mock/nav_badge?text=${text}`, { signal: AbortSignal.timeout(5000) })).ok);
 const arrange = (p, pages) => hub(p, "PUT", "/api/v1/navigation", { pages: { order: [], shown: [], hidden: [], ...pages } });
 
-async function device({ width, height, rail = false, theme = "light" }) {
+async function device({ width, height, rail = false }) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 2, serviceWorkers: "block", hasTouch: width < 640 });
   await context.addInitScript(([theme, rail, page]) => {
     localStorage.setItem("persona.theme", theme);
@@ -121,7 +123,7 @@ async function tapAndLeave(p) {
   return { end };
 }
 const isOn = async (control) => (await control.getAttribute("aria-checked")) === "true";
-const shot = (p, name) => p.screenshot({ path: join(shots, `${name}.png`), animations: "disabled" });
+const shot = (p, name) => p.screenshot({ path: join(shots, `${name}-${theme}.png`), animations: "disabled" });
 
 try {
   const wide = await device({ width: 1440, height: 900 });
@@ -140,7 +142,7 @@ try {
     await control.click();
     await told("a failed save says so");
     check("a failed save puts the switch back", await isOn(control));
-    await shot(wide, "settings-failed-light");
+    await shot(wide, "settings-failed");
     await overview(wide);
     await says(wide, "a failed save leaves the badge", "3");
 
@@ -150,7 +152,7 @@ try {
     check("leaving the page does not cancel the save", status === 500, status);
     await told("a save that fails after the page was left says so too");
     await says(wide, "and the badge is back", "3");
-    await shot(wide, "left-failed-light");
+    await shot(wide, "left-failed");
   } else {
     await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
     const rail = await device({ width: 1440, height: 900, rail: true });
@@ -158,17 +160,17 @@ try {
     for (const [p, name] of [[wide, "sidebar"], [rail, "rail"], [phone, "phone"]]) {
       await overview(p);
       await says(p, `${name}: the badge counts by default`, "3");
-      await shot(p, `${name}-on-light`);
+      await shot(p, `${name}-on`);
     }
 
     const control = await openSwitch(wide);
     check("the switch is on by default", await isOn(control));
     const hint = await control.evaluate((e) => document.getElementById(e.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
     check("the switch says what it covers", hint.includes("no longer shows or counts") && hint.includes("devices that use this assistant"), hint);
-    await shot(wide, "settings-on-light");
+    await shot(wide, "settings-on");
     await control.click();
     await wide.waitForFunction((title) => document.querySelector(`[role="switch"][aria-label="${title}"]`)?.getAttribute("aria-checked") === "false", TITLE, { timeout: 10_000 });
-    await shot(wide, "settings-off-light");
+    await shot(wide, "settings-off");
     await says(rail, "rail: turned off elsewhere, without a reload", "");
     await says(phone, "phone: turned off elsewhere, without a reload", "");
 
@@ -181,7 +183,7 @@ try {
     await drawer(phone);
     await phone.locator(ENTRY).first().waitFor({ timeout: 20_000 });
     await says(phone, "phone: nor after a reload", "");
-    for (const [p, name] of [[wide, "sidebar"], [rail, "rail"], [phone, "phone"]]) await shot(p, `${name}-off-light`);
+    for (const [p, name] of [[wide, "sidebar"], [rail, "rail"], [phone, "phone"]]) await shot(p, `${name}-off`);
     await wide.locator(ENTRY).first().click();
     await wide.waitForURL("**/extension/example-gateway/usage");
     check("the page still opens from its entry", true);
@@ -196,12 +198,12 @@ try {
       const marked = (text) => p.waitForFunction((text) => [...document.querySelectorAll("button")].some((b) => /^More/.test(b.getAttribute("aria-label") ?? "") && b.getAttribute("aria-label").includes("12") === text), text, { timeout: 10_000 }).then(() => true, () => false);
       check(`${name}: More says nothing of a badge turned off`, await marked(false), await mark());
       const off = await mark();
-      await shot(p, `${name}-more-off-light`);
+      await shot(p, `${name}-more-off`);
       await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
       check(`${name}: More says it again once it is on`, await marked(true), await mark());
       const on = await mark();
       if (name === "rail") check("rail: More's dot comes and goes with it", off.dots === 0 && on.dots === 1, { off, on });
-      await shot(p, `${name}-more-on-light`);
+      await shot(p, `${name}-more-on`);
       await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: false });
       check(`${name}: and not when it is off again`, await marked(false), await mark());
     }
@@ -210,7 +212,7 @@ try {
 
     const again = await openSwitch(phone);
     check("the phone's settings show it off", !(await isOn(again)));
-    await shot(phone, "phone-settings-off-light");
+    await shot(phone, "phone-settings-off");
     await again.click();
     await overview(wide);
     await says(wide, "sidebar: on again, with the badge of this moment", "12");
@@ -226,20 +228,6 @@ try {
     await wide.waitForTimeout(500);
     await says(wide, "sidebar: still off after the answer", "");
     await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
-
-    // Dark, for the eye.
-    const dark = await device({ width: 1440, height: 900, theme: "dark" });
-    await overview(dark);
-    await shot(dark, "sidebar-on-dark");
-    await hub(dark, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: false });
-    await says(dark, "dark: turned off", "");
-    await shot(dark, "sidebar-off-dark");
-    await openSwitch(dark);
-    await shot(dark, "settings-off-dark");
-    const darkPhone = await device({ width: 390, height: 844, theme: "dark" });
-    await openSwitch(darkPhone);
-    await shot(darkPhone, "phone-settings-off-dark");
-    await hub(dark, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
   }
 } catch (error) {
   check("the run finished", false, String(error).slice(0, 400));
