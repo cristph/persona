@@ -1757,8 +1757,11 @@ export class ManagementModel {
   extensionNavBadgeOn(): boolean { return !!this.extensionNavBadge && !navBadgeOff(this.extensionNavBadge); }
   extensionNavBadgeSaving(): boolean { return this.saving || !!this.extensionNavBadge && navBadgeSaving(this.extensionNavBadge); }
 
-  /** Navigation and the switch follow the tap at once, and the Hub's last word again when it does not take it. */
-  async setExtensionNavBadge(model: ClientModel, on: boolean): Promise<boolean> {
+  /**
+   * Navigation and the switch follow the tap at once, and the Hub's last word again when it does not take it. The owner
+   * often leaves right after the tap, to look at navigation: once the page is not `shown`, `tell` gets the error instead.
+   */
+  async setExtensionNavBadge(model: ClientModel, on: boolean, shown: () => boolean, tell: (error: string) => void): Promise<boolean> {
     if (!this.active(model, this.generation, this.scope)) return false;
     const id = this.selectedId, generation = this.generation, scope = model.scope(), owner = model.profile.manager, connection = model.connectionGeneration();
     const preference = this.extensionNavBadge;
@@ -1770,11 +1773,15 @@ export class ManagementModel {
       const reply = await this.call(model, '/api/v1/extensions/' + segment(id) + '/-/nav-badge', 'PUT', Wire.payload(['enabled'], [on]));
       if (typeof reply['nav_badge'] !== 'boolean') throw new Error('failed');
       takeNavBadge(preference, choice);
-    } catch (_) {
+    } catch (error) {
       dropNavBadge(preference, choice);
-      // Also when the connection dropped meanwhile, as long as this is still the page of that extension.
-      if (this.page === 'extensions' && this.selectedId === id && this.scope === scope && model.scope() === scope)
-        this.error = on ? 'extension_nav_badge_on_failed' : 'extension_nav_badge_off_failed';
+      // A dropped connection is told too. After a change of Hub or assistant nobody would connect it with the tap.
+      if (!model.owns(model.connectionGeneration(), scope)) return false;
+      const here = shown() && this.page === 'extensions' && this.selectedId === id && this.scope === scope, before = this.error;
+      // An unknown result also holds back the next saves, so it is named, as the other switches do.
+      if (error instanceof HttpFailure && error.resultUnknown) this.fail(error);
+      else this.error = on ? 'extension_nav_badge_on_failed' : 'extension_nav_badge_off_failed';
+      if (!here) { tell(this.error); this.error = before; }
       return false;
     } finally { if (this.detailOwner(model, generation, scope, owner, 'extensions', id)) this.saving = false; }
     await this.confirmExtensionNavBadge(model, connection, scope, id, preference, choice);

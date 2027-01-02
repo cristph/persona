@@ -3526,7 +3526,8 @@ export struct SettingsPage {
             .accessibilityText(tr('extension_nav_badge_title'))
             .onChange((on: boolean) => {
               if (on === this.management.extensionNavBadgeOn()) return;
-              void this.management.setExtensionNavBadge(this.model, on);
+              void this.management.setExtensionNavBadge(this.model, on, (): boolean => this.mounted && this.active,
+                (error: string): void => toastCenter.error(trError(error)));
             })
             .id('extension.nav_badge')
         }

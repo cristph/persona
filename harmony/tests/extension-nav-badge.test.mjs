@@ -16,7 +16,7 @@ registerHooks({
   },
   load(url, context, next) {
     if (url === 'nav-badge:client') return { format: 'module', source: 'export class ClientModel {}', shortCircuit: true };
-    if (url === 'nav-badge:transport') return { format: 'module', source: 'export class HttpFailure extends Error {}', shortCircuit: true };
+    if (url === 'nav-badge:transport') return { format: 'module', source: 'export class HttpFailure extends Error { constructor(fields) { super(); Object.assign(this, fields); } }', shortCircuit: true };
     if (!url.endsWith('.ets')) return next(url, context);
     return { format: 'module', source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8').replace(/@ObservedV2\s*|@Trace\s+/g, '')), shortCircuit: true };
   }
@@ -24,6 +24,8 @@ registerHooks({
 const { chooseNavBadge, dropNavBadge, endNavBadgeRead, navBadgeOff, navBadgeSaving, takeNavBadge } = await import('../entry/src/main/ets/core/ExtensionNavBadge.ts');
 const { ExtensionNavigation } = await import('../entry/src/main/ets/models/ExtensionNavigation.ets');
 const { ManagementModel, ManagementRow } = await import('../entry/src/main/ets/models/ManagementModel.ets');
+const { toastCenter } = await import('../entry/src/main/ets/models/ToastCenter.ets');
+const { HttpFailure } = await import('nav-badge:transport');
 const createDirectory = testFixture(ExtensionNavigation, directory => directory.dispose());
 
 const LIST = '/api/v1/extensions/-/ui?placement=nav_page';
@@ -32,12 +34,21 @@ const SAVE = '/api/v1/extensions/calendar/-/nav-badge';
 const page = (extension, id, text) => ({ extension, id, title: id, placement: 'nav_page', badge: { text } });
 const event = (extension, id, text, off) => ({ type: 'extension_ui', extension, id, badge: text ? { text } : null, ...off === undefined ? {} : { badge_off: off } });
 const settled = () => new Promise(resolve => setImmediate(resolve));
+// For a save whose page is there all along: it shows the error itself, and the app is not asked to.
+const onPage = [() => true, error => assert.fail(`told by the app: ${error}`)];
+const TEXT = Object.fromEntries(JSON.parse(readFileSync(new URL('../entry/src/main/resources/en_US/element/string.json', import.meta.url), 'utf8')).string.map(({ name, value }) => [name, value]));
+const FAILED = { true: "Couldn't turn on the navigation badge", false: "Couldn't turn off the navigation badge" };
+
+// What the app itself said, in the toast that outlives every page, since this was last asked.
+const said = [], show = toastCenter.show;
+toastCenter.show = function (...args) { show.apply(this, args); said.push(this.current.message); };
+const told = () => { toastCenter.dismiss(); return said.splice(0); };
 
 // `f.hold(path)` keeps the next request to that path waiting for `.resolve()` or `.reject()`; others answer at once with
 // what the hub has then. Every fixture is another hub, as preferences are shared by everything in one process.
 let hubs = 0;
 function fixture() {
-  let connection = 1;
+  let connection = 1, retired = false;
   const handlers = new Set(), held = [], f = { calls: [], off: new Set(), places: [page('calendar', 'agenda', '12'), page('calendar', 'invites', '2'), page('tracker', 'open', '1')] };
   f.list = () => ({ ui: f.places.map(place => f.off.has(place.extension) ? { ...place, badge_off: true } : { ...place }) });
   f.details = () => ({ id: 'calendar', config: { days: '7' }, form: { fields: [{ name: 'days' }] }, nav_badge: !f.off.has('calendar') });
@@ -49,7 +60,7 @@ function fixture() {
   f.client = {
     connected: true, viewerRole: 'full', features: ['extension_ui_slots'], profile: { id: `hub-${++hubs}`, manager: 'assistant' },
     scope: () => JSON.stringify([f.client.profile.id, f.client.profile.manager]),
-    connectionGeneration: () => connection, owns: (generation, scope) => generation === connection && scope === f.client.scope(),
+    connectionGeneration: () => connection, owns: (generation, scope) => !retired && generation === connection && scope === f.client.scope(),
     observeEvents: handler => { handlers.add(handler); return () => handlers.delete(handler); },
     repo: () => {
       if (!f.client.connected) throw Error('offline');
@@ -64,6 +75,8 @@ function fixture() {
   f.count = path => f.calls.filter(call => call.path === path).length;
   f.event = data => { for (const handler of handlers) handler(JSON.stringify(data), data.type); };
   f.disconnect = () => { connection++; f.client.connected = false; };
+  f.signOut = () => { f.disconnect(); f.client.profile = { id: '', manager: '' }; };
+  f.retire = () => { f.disconnect(); retired = true; };
   f.switchTo = manager => { connection++; f.client.profile = { ...f.client.profile, manager }; };
   f.directory = createDirectory();
   f.follow = async () => { f.directory.bind(f.client); await f.directory.refresh(); };
@@ -78,16 +91,25 @@ function fixture() {
 const shown = f => Object.fromEntries(f.directory.entries.map(entry => [`${entry.extensionId}/${entry.uiId}`, entry.navigationBadge()]));
 const ON = { 'calendar/agenda': '12', 'calendar/invites': '2', 'tracker/open': '1' };
 const OFF = { 'calendar/agenda': '', 'calendar/invites': '', 'tracker/open': '1' };
-async function opened() {
+async function opened(on = true) {
   const f = fixture();
+  if (!on) f.off.add('calendar');
   await f.follow();
   f.settings = await f.open();
   f.expect = (on, message) => {
     assert.deepEqual(shown(f), on ? ON : OFF, message);
     assert.equal(f.settings.extensionNavBadgeOn(), on, message);
   };
-  f.expect(true);
+  f.expect(on);
   return f;
+}
+// Taps the switch through the page that draws it: `page` is that page, there and on top until a test says otherwise.
+async function tapped(f, on) {
+  const page = { mounted: true, active: true }, save = f.hold(SAVE);
+  all(drawSwitch(f.settings, f.client, page), 'Toggle')[0].onChange(on);
+  await settled();
+  assert.deepEqual(shown(f), on ? ON : OFF);
+  return { page, save };
 }
 
 for (const item of JSON.parse(readFileSync(new URL('../../spec/fixtures/navigation/extension-badges.json', import.meta.url), 'utf8')).cases) {
@@ -166,7 +188,7 @@ test('the switch is there only when the hub says the preference', async () => {
     const settings = await f.open();
     assert.equal(settings.extensionNavBadge, undefined);
     assert.equal(drawSwitch(settings, f.client).children.length, 0);
-    assert.equal(await settings.setExtensionNavBadge(f.client, false), false);
+    assert.equal(await settings.setExtensionNavBadge(f.client, false, ...onPage), false);
   }
   assert.equal(f.count(SAVE), 0);
   assert.deepEqual(shown(f), ON);
@@ -181,12 +203,12 @@ test('a tap shows at once everywhere, and the list read after the reply decides'
   const f = await opened(), otherWindow = await f.open(), details = f.count(DETAILS);
   f.settings.changeInput(f.settings.extensionConfigFields, 'days', '14');
   for (const on of [false, true]) {
-    const save = f.hold(SAVE), read = f.hold(LIST), reads = f.count(LIST), saving = f.settings.setExtensionNavBadge(f.client, on);
+    const save = f.hold(SAVE), read = f.hold(LIST), reads = f.count(LIST), saving = f.settings.setExtensionNavBadge(f.client, on, ...onPage);
     f.expect(on, 'before the reply');
     assert.equal(f.settings.extensionNavBadgeSaving(), true);
-    assert.equal(await f.settings.setExtensionNavBadge(f.client, !on), false, 'one save at a time');
+    assert.equal(await f.settings.setExtensionNavBadge(f.client, !on, ...onPage), false, 'one save at a time');
     assert.deepEqual([otherWindow.extensionNavBadgeOn(), otherWindow.extensionNavBadgeSaving()], [on, true]);
-    assert.equal(await otherWindow.setExtensionNavBadge(f.client, !on), false, 'from every window');
+    assert.equal(await otherWindow.setExtensionNavBadge(f.client, !on, ...onPage), false, 'from every window');
     f.off[on ? 'delete' : 'add']('calendar');
     save.resolve(f.details());
     await settled();
@@ -215,7 +237,7 @@ test('a save that fails puts both back and says so', async () => {
       const f = fixture();
       if (on) f.off.add('calendar');
       await f.follow();
-      const settings = await f.open(), save = f.hold(SAVE), reads = f.count(LIST), saving = settings.setExtensionNavBadge(f.client, on);
+      const settings = await f.open(), save = f.hold(SAVE), reads = f.count(LIST), saving = settings.setExtensionNavBadge(f.client, on, ...onPage);
       assert.deepEqual(shown(f), on ? ON : OFF);
       fail(f, save);
       assert.equal(await saving, false);
@@ -227,16 +249,139 @@ test('a save that fails puts both back and says so', async () => {
   }
   const f = await opened();
   f.client.connected = false;
-  assert.equal(await f.settings.setExtensionNavBadge(f.client, false), false);
+  assert.equal(await f.settings.setExtensionNavBadge(f.client, false, ...onPage), false);
   f.expect(true, 'offline');
   assert.equal(f.settings.error, 'extension_nav_badge_off_failed');
+});
+
+test('a save that fails after its page has gone is told by the app, once, and one that succeeds is not', async () => {
+  const ways = {
+    'it was left': (_f, page) => { page.mounted = false; },
+    'another page covers it': (_f, page) => { page.active = false; },
+    'it was left and opened again': async (f, page) => { page.mounted = false; f.settings = await f.open(); }
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    for (const on of [false, true]) {
+      const f = await opened(!on), failing = await tapped(f, on);
+      await leave(f, failing.page);
+      f.expect(on, name);
+      failing.save.reject(Error('timeout'));
+      await settled();
+      f.expect(!on, name);
+      assert.deepEqual([told(), f.settings.error], [[FAILED[on]], ''], name);
+
+      const saving = await tapped(f, on);
+      await leave(f, saving.page);
+      f.off[on ? 'delete' : 'add']('calendar');
+      saving.save.resolve(f.details());
+      await settled();
+      f.expect(on, name);
+      assert.deepEqual(told(), [], name);
+    }
+  }
+  const f = await opened(), { save } = await tapped(f, false), list = f.hold('/api/v1/extensions');
+  const again = f.settings.load('extensions', f.client).then(() => f.settings.openExtension(f.client, new ManagementRow('calendar')));
+  save.reject(Error('timeout'));
+  await settled();
+  list.resolve({ extensions: [] });
+  await again;
+  assert.deepEqual([told(), f.settings.error], [[FAILED[false]], ''], 'a page that is loading again would lose it');
+
+  const changed = await opened(), failing = await tapped(changed, false), other = fixture().client;
+  await changed.settings.load('extensions', other);
+  await changed.settings.openExtension(other, new ManagementRow('calendar'));
+  failing.save.reject(Error('timeout'));
+  await settled();
+  assert.deepEqual([told(), changed.settings.error], [[FAILED[false]], ''], 'the page is about the extension of another assistant by now');
+});
+
+test('while its page is there, a failed save shows on that page alone', async () => {
+  for (const on of [false, true]) {
+    for (const drop of [false, true]) {
+      const f = await opened(!on), { save } = await tapped(f, on);
+      if (drop) f.disconnect();
+      save.reject(Error('timeout'));
+      await settled();
+      f.expect(!on);
+      assert.deepEqual([TEXT[f.settings.error], told()], [FAILED[on], []]);
+    }
+  }
+});
+
+test('a save that fails after a change of hub or assistant, or after signing out, is not told', async () => {
+  const changes = {
+    'another assistant': f => f.switchTo('other'),
+    'signed out': f => f.signOut(),
+    'a page of another assistant, whose client went with the hub': f => f.retire()
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    for (const mounted of [false, true]) {
+      const f = await opened(), { page, save } = await tapped(f, false);
+      page.mounted = mounted;
+      change(f);
+      save.reject(Error('offline'));
+      await settled();
+      assert.deepEqual([f.settings.error, told()], ['', []], name);
+    }
+  }
+});
+
+test('a save with an unknown result says so, as the switches beside it do', async () => {
+  const f = await opened(), unknown = () => new HttpFailure({ resultUnknown: true });
+  const beside = await f.open(), enabled = f.hold('/api/v1/extensions/calendar/-/enabled'), disabling = beside.setExtensionEnabled(f.client, new ManagementRow('calendar'), false);
+  enabled.reject(unknown());
+  await disabling;
+  const here = await tapped(f, false);
+  here.save.reject(unknown());
+  await settled();
+  f.expect(true);
+  assert.deepEqual([f.settings.error, TEXT[f.settings.error], told()], [beside.error, 'Result pending verification', []]);
+  const gone = await tapped(f, false);
+  gone.page.mounted = false;
+  gone.save.reject(unknown());
+  await settled();
+  assert.deepEqual(told(), ['Result pending verification']);
+});
+
+test('when a later save fails, an earlier one that nothing has settled shows again', async () => {
+  const words = {
+    event: f => f.event(event('calendar', 'invites', '2', false)),
+    list: f => f.directory.refresh(false),
+    details: async f => { f.settings = await f.open(); }
+  };
+  for (const [word, say] of Object.entries(words)) {
+    for (const during of [false, true]) {
+      const f = await opened(), read = f.hold(LIST), first = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
+      await settled();
+      read.reject(Error('network'));
+      await first;
+      const save = f.hold(SAVE), second = f.settings.setExtensionNavBadge(f.client, true, ...onPage);
+      f.expect(true);
+      f.off.delete('calendar');
+      if (during) await say(f);
+      save.reject(Error('network'));
+      assert.equal(await second, false);
+      f.expect(during, during ? `the hub said otherwise meanwhile (${word})` : 'the hub took the first');
+      if (!during) await say(f);
+      f.expect(true, `the next ${word}`);
+    }
+  }
+  const f = await opened();
+  for (const on of [false, true, false]) {
+    const read = f.hold(LIST), saving = f.settings.setExtensionNavBadge(f.client, on, ...onPage);
+    await settled();
+    f.expect(on, 'a later save that the hub took replaces it');
+    read.reject(Error('network'));
+    await saving;
+    f.expect(on);
+  }
 });
 
 test('the old preference, repeated in an event or a read from before the save, does not undo it', async () => {
   for (const late of [false, true]) {
     const f = await opened(), list = f.hold(LIST), polling = f.directory.refresh(false), details = f.hold(DETAILS), opening = f.open();
     await settled();
-    const before = [f.list(), f.details()], save = f.hold(SAVE), read = f.hold(LIST), saving = f.settings.setExtensionNavBadge(f.client, false);
+    const before = [f.list(), f.details()], save = f.hold(SAVE), read = f.hold(LIST), saving = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
     f.event(event('calendar', 'agenda', '13', false));
     f.expect(false, 'during the save');
     assert.equal(f.directory.entries[0].badge, '13');
@@ -264,7 +409,7 @@ test('the old preference, repeated in an event or a read from before the save, d
 
 test('another device that changes it during the save has the last word', async () => {
   const f = await opened(), save = f.hold(SAVE), read = f.hold(LIST), reply = { ...f.details(), nav_badge: false };
-  const saving = f.settings.setExtensionNavBadge(f.client, false);
+  const saving = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
   f.event(event('calendar', 'agenda', '12', true));
   f.event(event('calendar', 'agenda', '12', false));
   save.resolve(reply);
@@ -274,14 +419,14 @@ test('another device that changes it during the save has the last word', async (
   assert.equal(await saving, true);
   f.expect(true, 'the reply was older than that event');
 
-  const second = f.hold(SAVE), failing = f.settings.setExtensionNavBadge(f.client, false);
+  const second = f.hold(SAVE), failing = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
   f.event(event('calendar', 'agenda', '12', true));
   second.reject(Error('boom'));
   assert.equal(await failing, false);
   f.expect(false, 'what shows after a failure is what the events said, not what showed before the tap');
 
   f.event(event('calendar', 'agenda', '12', false));
-  const third = f.hold(LIST), during = f.settings.setExtensionNavBadge(f.client, false);
+  const third = f.hold(LIST), during = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
   await settled();
   f.event(event('calendar', 'agenda', '12', false));
   third.resolve({ ui: f.places.map(place => ({ ...place, badge_off: place.extension === 'calendar' })) });
@@ -297,7 +442,7 @@ test('when the read after a save does not say, the tap shows until the hub does'
   };
   for (const [why, silence] of Object.entries(silences)) {
     for (const word of ['event', 'list', 'details']) {
-      const f = await opened(), read = f.hold(LIST), saving = f.settings.setExtensionNavBadge(f.client, false);
+      const f = await opened(), read = f.hold(LIST), saving = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
       await settled();
       silence(f, read);
       assert.equal(await saving, true);
@@ -315,9 +460,9 @@ test('when the read after a save does not say, the tap shows until the hub does'
 
 test('an earlier save that ends late cannot end a later tap', async () => {
   for (const end of [read => read.reject(Error('boom')), (read, f) => read.resolve(f.list())]) {
-    const f = await opened(), read = f.hold(LIST), first = f.settings.setExtensionNavBadge(f.client, false);
+    const f = await opened(), read = f.hold(LIST), first = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
     await settled();
-    const save = f.hold(SAVE), second = f.settings.setExtensionNavBadge(f.client, true);
+    const save = f.hold(SAVE), second = f.settings.setExtensionNavBadge(f.client, true, ...onPage);
     f.expect(true);
     end(read, f);
     await first;
@@ -328,17 +473,28 @@ test('an earlier save that ends late cannot end a later tap', async () => {
     assert.equal(await second, false);
     f.expect(false, 'the hub has it off since the first');
   }
-  const preference = { saidOff: true, saidAt: 0, choice: undefined }, first = chooseNavBadge(preference, true);
-  takeNavBadge(preference, first);
-  assert.ok(chooseNavBadge(preference, false) > first);
+  const f = await opened(), early = f.hold(LIST), first = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
+  await settled();
+  const read = f.hold(LIST), second = f.settings.setExtensionNavBadge(f.client, true, ...onPage);
+  await settled();
+  early.reject(Error('boom'));
+  await first;
+  f.event(event('calendar', 'agenda', '12', true));
+  f.expect(true, 'the event of the first save comes while the second is read back');
+  read.resolve(f.list());
+  await second;
+
+  const preference = { saidOff: true, saidAt: 0, choice: undefined, taken: undefined }, earlier = chooseNavBadge(preference, true);
+  takeNavBadge(preference, earlier);
+  assert.ok(chooseNavBadge(preference, false) > earlier);
   for (const late of [takeNavBadge, endNavBadgeRead, dropNavBadge]) {
-    late(preference, first);
+    late(preference, earlier);
     assert.deepEqual([navBadgeOff(preference), navBadgeSaving(preference)], [false, true], late.name);
   }
 });
 
 test('an answer that comes after a switch to another assistant stays with its own', async () => {
-  const f = await opened(), save = f.hold(SAVE), saving = f.settings.setExtensionNavBadge(f.client, false);
+  const f = await opened(), save = f.hold(SAVE), saving = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
   f.switchTo('other');
   await f.follow();
   const settings = await f.open(), calls = f.calls.length;
@@ -354,7 +510,7 @@ test('an answer that comes after a switch to another assistant stays with its ow
   await f.follow();
   assert.deepEqual(shown(f), ON, 'the first assistant has its own list');
 
-  const failing = f.hold(SAVE), first = await f.open(), refused = first.setExtensionNavBadge(f.client, false);
+  const failing = f.hold(SAVE), first = await f.open(), refused = first.setExtensionNavBadge(f.client, false, ...onPage);
   f.switchTo('other');
   failing.reject(Error('boom'));
   assert.equal(await refused, false);
@@ -365,7 +521,7 @@ test('the settings of another assistant leave the same extension in this navigat
   const f = await opened(), other = fixture();
   other.client.profile = { ...f.client.profile, manager: 'other' };
   const settings = await other.open();
-  assert.equal(await settings.setExtensionNavBadge(other.client, false), true);
+  assert.equal(await settings.setExtensionNavBadge(other.client, false, ...onPage), true);
   assert.equal(settings.extensionNavBadgeOn(), false);
   assert.ok(other.calls.every(call => call.headers['X-Persona-Manager'] === 'other'));
   f.expect(true);
@@ -376,7 +532,7 @@ test('a save still settles after its page has closed', async () => {
     const f = await opened(), save = f.hold(SAVE);
     let mounted = true;
     f.settings.setAdmission(() => mounted);
-    const saving = f.settings.setExtensionNavBadge(f.client, false);
+    const saving = f.settings.setExtensionNavBadge(f.client, false, ...onPage);
     mounted = false;
     f.off[ok ? 'add' : 'delete']('calendar');
     if (ok) save.resolve(f.details()); else save.reject(Error('boom'));
@@ -410,11 +566,11 @@ function draw(source, self, scope) {
 }
 const component = name => readFileSync(new URL(`../entry/src/main/ets/components/${name}.ets`, import.meta.url), 'utf8');
 const all = (node, name) => node.children.flatMap(child => [...child.name === name ? [child] : [], ...all(child, name)]);
-function drawSwitch(settings, model) {
+function drawSwitch(settings, model, page = {}) {
   const source = component('SettingsPage'), start = source.indexOf('@Builder extensionNavBadgeSection() {\n');
   assert.ok(start > 0);
   const body = source.slice(source.indexOf('\n', start), source.indexOf('\n  }\n', start));
-  return draw(body, { management: settings, model, env: { fontScale: 1 } });
+  return draw(body, Object.assign(page, { management: settings, model, env: { fontScale: 1 } }), { toastCenter, trError: key => TEXT[key] });
 }
 function drawRow(directory, entry) {
   const source = component('ExtensionNavigationPage'), start = source.indexOf('ListItem() {'), end = source.indexOf('\n        }).key(', start);
