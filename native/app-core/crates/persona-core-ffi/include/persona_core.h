@@ -179,6 +179,14 @@ PersonaCoreBytes persona_core_project_bot_sessions(const uint8_t *input, size_t 
 PersonaCoreBytes persona_core_project_passed_up_cards(const uint8_t *input, size_t length);
 // {items, words, meta, work, partial, time: "utc" | "formatted"} -> a JSON string of Markdown.
 PersonaCoreBytes persona_core_project_chat_export(const uint8_t *input, size_t length);
+// Off-thread only. No Android Release exports. Empty bytes on failure; free every buffer.
+// {profile, entry, kind, locked} -> {actions}. A null available_now never grants permission.
+PersonaCoreBytes persona_core_project_approval_policy(const uint8_t *input, size_t length);
+// {frame_hex} -> message, or {encode: message} -> {frame_hex}. One frame, big endian.
+// Link (1 MiB): supply body_hex with an unknown code to re-encode the skipped payload.
+PersonaCoreBytes persona_core_project_screen_link(const uint8_t *input, size_t length);
+// Video (4 MiB): unknown messages keep their body_hex in both directions.
+PersonaCoreBytes persona_core_project_screen_video(const uint8_t *input, size_t length);
 // One {rows, projects?, reader?} or {managers: [{manager, rows, projects?, reader?}, ...]} -> TodoPlaces.
 // The default hub reader rolls up immediate step alerts. apple_fallback uses only the carrier's own alert.
 PersonaCoreBytes persona_core_project_todo_counts(const uint8_t *input, size_t length);
@@ -189,6 +197,15 @@ PersonaCoreBytes persona_core_project_file_types_ext(const uint8_t *input, size_
 // Borrow raw probe bytes (0..65536), not JSON -> JSON string "text/typescript", "video/mp2t" or "".
 // A non-null, zero-length probe is text. Null or oversized inputs return the empty failure buffer.
 PersonaCoreBytes persona_core_project_file_types(const uint8_t *head, size_t length);
+// Off-thread JSON replays, not exported on Android Release. Empty buffer on malformed requests only.
+// {operation: "groups" | "join" | "fallback" | "wait", ...}. The host resolves local dates and offsets.
+// A wait result of JSON null means stop, not failure.
+PersonaCoreBytes persona_core_project_due_groups(const uint8_t *input, size_t length);
+// {stats: {config, now, events}} or {policy: {config, notice, stats, restored?}}. No storage or delivery.
+PersonaCoreBytes persona_core_project_attention_decay(const uint8_t *input, size_t length);
+// {operation: "decode", hex} -> fields and canonical hex; "encode" takes fields and returns a hex string.
+// A record refusal returns {error: check}, distinct from an empty buffer.
+PersonaCoreBytes persona_core_project_screen_input(const uint8_t *input, size_t length);
 // Applies one question-answer operation (answer::Input) and returns the complete Transition JSON. An operation that
 // cannot produce a transition (invalid page, out-of-range option) returns an empty buffer.
 PersonaCoreBytes persona_core_project_answer(const uint8_t *input, size_t length);

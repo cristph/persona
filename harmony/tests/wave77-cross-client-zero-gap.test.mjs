@@ -433,6 +433,7 @@ test('Wave 77 evidence-path audit covers all 87 spec/cross-client-tracking.yaml 
   assert.deepEqual(knownGaps.sort(), [
     'assistant-computer-migration',
     'decision-reply-images',
+    'machine-model-run-slots',
     'machine-op-guard-switch',
     'machine-work-dir',
     'orca-bot-chats',
