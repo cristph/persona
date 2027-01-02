@@ -99,8 +99,8 @@ internal fun StandingAuthorizationsPage(
     /** What an edit on this page changes: nothing once a refresh has brought in an assistant that is not drawn yet. */
     fun edited(): PermissionPolicyModel? = policyModel?.takeIf { it.state.value.manager == policyState?.manager }
     var personaExpanded by remember(hubId) { mutableStateOf(false) }
-    var permSheet by remember(hubId) { mutableStateOf<AgentPermissionSheet?>(null) }
-    // Both are for the assistant whose settings are shown: another one's close them.
+    // These are for the assistant whose settings are shown: another one's close them.
+    var permSheet by remember(agentPermsModel, agentPermsState?.config?.manager) { mutableStateOf<AgentPermissionSheet?>(null) }
     var policySheet by remember(policyModel, policyState?.manager) { mutableStateOf<PermissionPolicySheet?>(null) }
     var confirmingFullAccess by remember(agentPermsModel, agentPermsState?.config?.manager) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -273,7 +273,9 @@ internal fun StandingAuthorizationsPage(
             state = agentPermsState,
             onDismiss = { permSheet = null },
             onSelectAgentDefault = { mode -> scope.launch { agentPermsModel.saveAgentDefaultMode(mode) } },
-            onSelectSupervision = { scopeValue -> scope.launch { agentPermsModel.saveSupervisionScope(scopeValue) } },
+            onSelectSupervision = { scopeValue ->
+                scope.launch { agentPermsModel.saveSupervisionScope(scopeValue, shown = agentPermsState) }
+            },
             onSelectRole = { roleId, mode -> scope.launch { agentPermsModel.saveRolePermission(roleId, mode) } },
             onSelectPersonaDefault = { mode -> scope.launch { agentPermsModel.savePersonaDefaultMode(mode) } },
         )

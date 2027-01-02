@@ -173,7 +173,10 @@ internal fun ComposeContentTestRule.pullToRefresh() {
         .performTouchInput { swipeDown(startY = height * 0.3f, endY = height * 0.9f) }
 }
 
-/** Two assistants behind one hub that refuses, as the server does, a permission write that names neither. */
+/**
+ * Two assistants behind one hub that refuses, as the server does, a permission write that names neither. It saves any other
+ * such write to the default one.
+ */
 internal class TwoAssistants(settings: (String) -> AssistantConfig) {
     val saved = listOf("assistant", "work").associateWith(settings).toMutableMap()
     val writes = mutableListOf<Pair<String?, AssistantConfigUpdate>>()
@@ -207,12 +210,15 @@ internal class TwoAssistants(settings: (String) -> AssistantConfig) {
 
         override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
             writes += named to update
-            val owner = named ?: default.takeUnless { ownerRequired } ?: throw HubFailure(HubError.Server, status = 400)
+            val permission = update.permissionTier != null || update.permissionPolicy != null
+            val owner = named ?: default.takeUnless { permission && ownerRequired }
+                ?: throw HubFailure(HubError.Server, status = 400)
             val policy = update.permissionPolicy as PermissionPolicyWrite.Preset?
             val answer = saved.getValue(owner).let { current ->
                 current.copy(
                     permissionTier = update.permissionTier ?: current.permissionTier,
                     permissionPolicy = policy?.let { projection(it.preset) } ?: current.permissionPolicy,
+                    agentCardSupervision = update.agentCardSupervision ?: current.agentCardSupervision,
                 )
             }
             duringWrite()

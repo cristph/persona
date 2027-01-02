@@ -333,10 +333,16 @@ internal class AgentPermissionsModel(
         }
     }
 
-    suspend fun saveSupervisionScope(scope: String) {
+    /**
+     * Saves [scope], chosen on a page that showed [shown], for the assistant those settings belong to. The answer holds all
+     * of its settings, the permission included, so it is dropped once a refresh has brought in another assistant.
+     */
+    suspend fun saveSupervisionScope(scope: String, shown: AgentPermissionsUiState = mutable.value) {
         val api = assistant ?: return
         val config = mutable.value.config ?: return
+        if (shown.config?.manager != config.manager) return
         if (mutable.value.saving || scope !in SUPERVISION_SCOPES) return
+        val target = config.manager?.takeIf(String::isNotBlank)?.let(api::forManager) ?: api
         mutable.update { it.copy(saving = true, notice = null, noticeError = false) }
         try {
             val update = if (config.agentCardSupervision != null) {
@@ -344,11 +350,13 @@ internal class AgentPermissionsModel(
             } else {
                 AssistantConfigUpdate(agentCardsToOwner = scope == "off")
             }
-            val updated = api.updateConfig(update)
+            val updated = target.updateConfig(update)
+            if (mutable.value.config?.manager != config.manager) return
             mutable.update { it.copy(config = updated) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
+            if (mutable.value.config?.manager != config.manager) return
             mutable.update { it.copy(notice = ResText.of(R.string.settings_agent_perm_save_failed), noticeError = true) }
         } finally {
             mutable.update { it.copy(saving = false) }

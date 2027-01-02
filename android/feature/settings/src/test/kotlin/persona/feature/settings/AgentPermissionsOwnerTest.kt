@@ -283,6 +283,54 @@ class AgentPermissionsOwnerTest {
         }
     }
 
+    /** Who handles confirmation requests is on the same page. Its answer holds all settings of its assistant, the tier too. */
+    @Test fun aLateSupervisionAnswerLeavesThePermissionOfTheAssistantShownNowAlone() = runBlocking {
+        for ((before, after) in switches) for (answer in listOf("saved", "refused")) {
+            val case = "$before to $after, $answer"
+            val hub = TwoAssistants { tierSettings(it).copy(agentCardSupervision = "main_only") }
+            hub.ownerRequired = before != null && after != null
+            hub.saved["assistant"] = hub.saved.getValue("assistant").copy(manager = before)
+            hub.saved["work"] = hub.saved.getValue("work").copy(manager = after, permissionTier = PermissionTier.AcceptEdits)
+            val page = AgentPermissionsModel(models = null, assistant = hub.client())
+            page.load()
+            hub.duringWrite = {
+                hub.default = "work"
+                page.load()
+                if (answer == "refused") throw HubFailure(HubError.Server, status = 400)
+            }
+            page.saveSupervisionScope("all")
+
+            val shown = page.state.value
+            assertEquals(case, after, shown.config?.manager)
+            assertEquals(case, PermissionTier.AcceptEdits, shown.unifiedTier)
+            assertEquals(case, "main_only", shown.supervisionScope)
+            assertNull(case, shown.notice)
+            assertFalse(case, shown.saving)
+
+            hub.duringWrite = {}
+            page.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = false)
+            page.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = true)
+            assertEquals(case, listOf(before, after), hub.writes.map { it.first })
+            assertEquals(case, PermissionTier.Default, hub.saved.getValue("assistant").permissionTier)
+        }
+    }
+
+    @Test fun aSupervisionChoiceIsSavedOnlyForTheAssistantItWasMadeFor() = runBlocking {
+        val hub = TwoAssistants { tierSettings(it).copy(agentCardSupervision = "main_only") }
+        val page = AgentPermissionsModel(models = null, assistant = hub.client())
+        page.load()
+        val shown = page.state.value
+        hub.default = "work"
+        page.saveSupervisionScope("all", shown = shown)
+        assertEquals("the default changed after the page was loaded", listOf("assistant"), hub.writes.map { it.first })
+        assertEquals("all", page.state.value.supervisionScope)
+        assertEquals("main_only", hub.saved.getValue("work").agentCardSupervision)
+
+        page.load()
+        page.saveSupervisionScope("off", shown = shown)
+        assertEquals("the page that was tapped showed another assistant", 1, hub.writes.size)
+    }
+
     @Test fun aRefreshOvertakenByANewerOneChangesNothing() = runBlocking {
         for (fails in listOf(false, true)) {
             val hub = TwoAssistants(::tierSettings)
@@ -491,16 +539,20 @@ class AgentPermissionsOwnerTest {
     }
 
     @Test fun aListOfChoicesClosesWithTheAssistantItWasOpenedFor() {
-        val hub = TwoAssistants(::policySettings)
+        val hub = TwoAssistants { policySettings(it).copy(agentCardSupervision = "main_only") }
         val management = hub.client()
         show { management }
-        val arrival = refreshOut(hub)
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("permission-policy-automation-tier"))
-        rule.onNodeWithTag("permission-policy-automation-tier").performClick()
-        rule.onNodeWithText("Full delegation").assertIsDisplayed()
+        fun closes(row: String, choice: String, next: String) {
+            val arrival = refreshOut(hub)
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(row))
+            rule.onNodeWithTag(row).performClick()
+            rule.onNodeWithText(choice).assertIsDisplayed()
 
-        rule.runOnIdle { hub.default = "work"; arrival.complete(Unit) }
-        rule.onAllNodesWithText("Full delegation").assertCountEquals(0)
+            rule.runOnIdle { hub.default = next; arrival.complete(Unit) }
+            rule.onAllNodesWithText(choice).assertCountEquals(0)
+        }
+        closes("permission-policy-automation-tier", "Full delegation", next = "work")
+        closes("agent-perm-supervision", "Supervisor tries all first", next = "assistant")
     }
 
     @Test fun aPolicyButtonTappedOnThePageOfAnotherAssistantChangesNothing() {
