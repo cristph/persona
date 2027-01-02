@@ -209,6 +209,8 @@ fun ExtensionPage(
     launcherModels: (suspend (machineId: String, launcher: String) -> LauncherModels?)? = null,
     /** Opens that purpose (its id and this page's manager); without it the row is left out. */
     onModel: ((String, String?) -> Unit)? = null,
+    /** The shell's navigation, which follows "Show badge in navigation" at once. */
+    slots: ExtensionSlots? = null,
 ) {
     val subscriptionCounts = rememberSubscriptionCounts(extensions.takeIf { manager == null && onSubscriptions != null }) { it.extension == extensionId }
     val owner = remember(extensions, extensionId, manager) { ExtensionOwners.of(manager) }
@@ -227,7 +229,7 @@ fun ExtensionPage(
     val readLauncherModels by rememberUpdatedState(launcherModels)
     val readModels by rememberUpdatedState(models)
     val hasCatalogSource = models != null || launcherModels != null
-    val model = remember(api, extensionId, res, owner, hasCatalogSource, modelsDefault) {
+    val model = remember(api, extensionId, res, owner, hasCatalogSource, modelsDefault, slots) {
         val fetcher: (suspend (String, String?) -> LauncherModels?)? = if (!hasCatalogSource) null else { launcher, machine ->
             val trimmedMachine = machine?.trim().orEmpty()
             val scopedModels = readModels?.namingOwner(owner, modelsDefault)
@@ -239,12 +241,14 @@ fun ExtensionPage(
                 scopedModels?.providerModels("launcher.$launcher", refresh = false, machine = null)?.toLauncherModels()
             }
         }
-        ExtensionModel(api, extensionId, res, owner, fetchModelCatalog = fetcher)
+        ExtensionModel(api, extensionId, res, owner, fetchModelCatalog = fetcher, slots = slots)
     }
     // What it may read of personal information (#13500): the default manager's grants, so another manager's page has none.
     val trustAccess = rememberExtensionInfoAccess(trust.takeIf { manager == null }, extensionId)
     val logoLoader = rememberExtensionLogoLoader(api)
     val state by model.state.collectAsState()
+    // "Show badge in navigation" shows what navigation draws: the choice on its way, also after leaving this page and back.
+    val navigation = slots?.state?.collectAsState()?.value
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     var editingSecret by remember { mutableStateOf<EditingSecret?>(null) }
@@ -363,9 +367,12 @@ fun ExtensionPage(
     val waitsForSave = hasForm && detail.form.flatMap { if (it.type == "object") it.fields.orEmpty() else listOf(it) }.any { it.items?.machines != true }
     // A pack's members by their installed names, on its page and in its dialogs (#4122); read only for a pack.
     val memberNames = rememberExtensionNames(api, detail?.extensionPack?.isNotEmpty() == true || state.partial != null)
-    ExtensionSettingsPage(detail = detail, memberNames = memberNames, busy = state.busy || state.saving || state.loading || state.loadFailed,
+    ExtensionSettingsPage(detail = detail, memberNames = memberNames, busy = state.busy || state.saving || state.loading || state.loadFailed ||
+        navigation?.navBadgeChoice(owner, extensionId)?.saved == false,
         refreshing = state.loading && detail != null, onBack = onBack, onRefresh = { scope.launch { model.load() } }, updates = state.updates,
         onEnabled = { on -> scope.launch { model.requestEnabled(on) } },
+        navBadge = detail?.extension?.navBadge?.let { navigation?.navBadge(owner, extensionId) ?: it },
+        onNavBadge = { on -> scope.launch { model.setNavBadge(on) } },
         onAutoUpgrade = { on -> scope.launch {
             if (model.setAutoUpgrade(on)) feedback?.notice(res.getString(if (on) R.string.settings_ext_auto_upgrade_on else R.string.settings_ext_auto_upgrade_off))
         } }, onCheck = { scope.launch { model.checkForUpdates() } }, onUpgrade = onUpgrade, onUninstall = { removing = true },

@@ -30,6 +30,7 @@ import persona.core.designsystem.LocalizedFormats
 import persona.core.designsystem.Status
 import persona.core.designsystem.failureReasonText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
@@ -37,6 +38,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -851,6 +854,8 @@ internal class ExtensionModel(
     private val manager: String? = null,
     /** Fetches the model catalog for `(launcher, machine)` (for `format: "model"` and `format: "effort"` fields). */
     private val fetchModelCatalog: (suspend (launcher: String, machine: String?) -> LauncherModels?)? = null,
+    /** The shell's navigation, which follows "Show badge in navigation" with this page. */
+    private val slots: ExtensionSlots? = null,
 ) {
     private val mutable = MutableStateFlow(ExtensionState())
     val state = mutable.asStateFlow()
@@ -1518,6 +1523,21 @@ internal class ExtensionModel(
     /** A market extension's own auto-upgrade switch (docs/extensions/extensions.md "Auto-upgrade"). */
     suspend fun setAutoUpgrade(on: Boolean): Boolean = busy {
         run(failed = if (on) R.string.settings_ext_auto_upgrade_on_failed else R.string.settings_ext_auto_upgrade_off_failed) { api.setAutoUpgrade(id, on) }
+    }
+
+    /**
+     * "Show badge in navigation" (#53043). It shows at once, here and in the shell's navigation, so leaving the page does
+     * not drop it. Details without the switch are no answer to it: the hub did not take the change.
+     */
+    suspend fun setNavBadge(on: Boolean): Boolean = withContext(NonCancellable) {
+        val save: suspend () -> Boolean = {
+            busy {
+                run(failed = if (on) R.string.settings_ext_nav_badge_on_failed else R.string.settings_ext_nav_badge_off_failed) {
+                    api.setNavBadge(id, on).also { if (it.extension.navBadge == null) throw SerializationException("No nav_badge in the details") }
+                }
+            }
+        }
+        slots?.chooseNavBadge(ExtensionOwners.of(manager), id, on, save) ?: save()
     }
 
     /**
