@@ -28,13 +28,14 @@ class QueueSendNowOfferTest {
             .jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
     }
 
-    private fun rows(case: JsonObject) = case.getValue("rows").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
+    private fun rows(case: JsonObject) = case.getValue("input").jsonObject.getValue("rows").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
 
     private fun check(case: JsonObject, shown: Session) {
         val name = case.getValue("name").jsonPrimitive.content
-        assertEquals(name, case.getValue("shows").jsonArray.map { it.jsonPrimitive.content }, shown.queued)
-        assertEquals(name, case.getValue("offered").jsonPrimitive.boolean, shown.sendsQueueNow)
-        val request = case["request"] ?: return
+        val expected = case.getValue("expected").jsonObject
+        assertEquals(name, expected.getValue("shows").jsonArray.map { it.jsonPrimitive.content }, shown.queued)
+        assertEquals(name, expected.getValue("offered").jsonPrimitive.boolean, shown.sendsQueueNow)
+        val request = expected["request"] ?: return
         val named = (request as? JsonObject)?.get("expected_queue_revision")?.jsonPrimitive?.contentOrNull
         assertEquals(name, named.orEmpty(), shown.capabilities?.queueRevision.orEmpty())
         assertEquals(name, request == JsonNull, named == null)
@@ -56,6 +57,27 @@ class QueueSendNowOfferTest {
             shown = sessionWithDetail(merged, shown, null)
         }
         check(case, shown!!)
+    }
+
+    /** The chat goes on holding the last complete row it read while summaries arrive. */
+    @Test fun theExactRowHeldThroughSummariesChangesNothing() = cases.forEach { case ->
+        var exact: Session? = null
+        var shown: Session? = null
+        rows(case).forEach { row ->
+            if (row.waiting == null) exact = row
+            shown = sessionWithDetail(row, shown, null, exact)
+        }
+        check(case, shown!!)
+    }
+
+    /** A resumed agent's receipt may leave the queue out: the one kept from before keeps its own name. */
+    @Test fun aResumedAgentsQueueKeepsItsOwnName() {
+        val case = cases.first { it.getValue("name").jsonPrimitive.content == "a_summary_does_not_rename_the_queue_it_leaves_out" }
+        val (base, receipt) = rows(case)
+        check(case, mergedResumedSession(base, receipt))
+        val next = receipt.copy(queued = listOf("the next one"))
+        assertEquals("rev-b", mergedResumedSession(base, next).capabilities?.queueRevision)
+        assertEquals(null, mergedResumedSession(base, next.copy(capabilities = null)).capabilities?.queueRevision)
     }
 
     /** A complete row read for a summary brings its queue and that queue's name together. */

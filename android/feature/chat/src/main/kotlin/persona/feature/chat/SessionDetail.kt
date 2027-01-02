@@ -33,6 +33,9 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
         read != null -> read
         else -> held
     }
+    // The queue's name goes with the queue it came with. A failed read since then counts until that queue is named again.
+    val named = held?.capabilities?.takeIf { it.queueUnverified && it.queueRevision == queuedSource?.capabilities?.queueRevision }
+        ?: queuedSource?.capabilities
     val suggestionSource = when {
         row.suggestion != null -> row
         read != null -> read
@@ -61,8 +64,7 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
         ports = row.ports ?: if (read != null) read.ports else held?.ports,
         queued = queuedSource?.queued,
         queuedRelayed = queuedSource?.queuedRelayed,
-        // The queue's name goes with the queue it came with.
-        capabilities = if (row.queued != null) row.capabilities else row.capabilities?.keepingQueueName(queuedSource?.capabilities),
+        capabilities = if (row.queued != null) row.capabilities else row.capabilities?.keepingQueueName(named),
         withdrawnQueuedIds = row.withdrawnQueuedIds ?: if (read != null) read.withdrawnQueuedIds else held?.withdrawnQueuedIds,
         // A held row's ended background tasks go when the summary's counts say so (#33727); a fresh complete read is current.
         background = row.background ?: if (read != null) read.background else row.summaryPrunedBackground(held?.background),

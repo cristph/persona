@@ -51,18 +51,18 @@ function client(answer = () => ({})) {
 }
 
 // HarmonyOS reads full rows only (sessions with summary=0), so a summary never reaches the strip.
-const replayed = cases.filter(item => item.rows.every(row => row.waiting === undefined));
+const replayed = cases.filter(item => item.input.rows.every(row => row.waiting === undefined));
 assert.ok(replayed.length >= 5);
 
 for (const item of replayed) {
   test(`queue-send-now/${item.name}`, async () => {
-    const queue = extractComposerQueue(item.rows.at(-1));
-    assert.deepEqual(queue.items.map(entry => entry.text), item.shows);
-    assert.equal(canSendQueueNow(queue), item.offered);
-    if (!item.offered) return;
+    const queue = extractComposerQueue(item.input.rows.at(-1));
+    assert.deepEqual(queue.items.map(entry => entry.text), item.expected.shows);
+    assert.equal(canSendQueueNow(queue), item.expected.offered);
+    if (!item.expected.offered) return;
     const c = client();
     await c.press(queue.revision);
-    assert.deepEqual(c.requests, [{ path: '/api/v1/sessions/m1/s1/queue/send-now', method: 'POST', body: item.request }]);
+    assert.deepEqual(c.requests, [{ path: '/api/v1/sessions/m1/s1/queue/send-now', method: 'POST', body: item.expected.request }]);
   });
 }
 

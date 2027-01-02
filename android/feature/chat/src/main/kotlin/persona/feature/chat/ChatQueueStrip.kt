@@ -154,7 +154,8 @@ internal fun ChatQueueStrip(
     var relayFeedback by remember(session.key) { mutableStateOf<QueueRelayFeedback?>(null) }
     // The user's own come first; only they are changed (an index past them is a relayed message).
     val own = session.ownQueued
-    val snapshotKey = remember(session.key, own, queued) { QueueSnapshotKey(session.key, own, queued) }
+    val revision = session.capabilities?.queueRevision.orEmpty()
+    val snapshotKey = remember(session.key, own, queued, revision) { QueueSnapshotKey(session.key, own, queued, revision) }
     val relaysSummary = remember(session.key, own, queued) { QueuedRelaysSummary.fromRelayedSlice(queued.drop(own)) }
     var optimistic by remember { mutableStateOf(QueueOptimisticState()) }
     var holdTimerJob by remember { mutableStateOf<Job?>(null) }

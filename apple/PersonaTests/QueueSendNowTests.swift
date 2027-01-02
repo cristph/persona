@@ -50,12 +50,14 @@ struct QueueSendNowTests {
         #expect(!cases.isEmpty)
         for sample in cases {
             let name = try #require(sample["name"] as? String)
+            let expected = try #require(sample["expected"] as? [String: Any])
+            let input = try #require(sample["input"] as? [String: Any])
             var shown: Session?
-            for value in try #require(sample["rows"] as? [Any]) { shown = try row(value).preservingDetails(from: shown) }
+            for value in try #require(input["rows"] as? [Any]) { shown = try row(value).preservingDetails(from: shown) }
             let session = try #require(shown)
-            #expect(session.queued == sample["shows"] as? [String], "\(name)")
-            #expect(session.offersSendNow == sample["offered"] as? Bool, "\(name)")
-            guard let request = sample["request"] else { continue }
+            #expect(session.queued == expected["shows"] as? [String], "\(name)")
+            #expect(session.offersSendNow == expected["offered"] as? Bool, "\(name)")
+            guard let request = expected["request"] else { continue }
             let hub = FakeHub()
             hub.on("POST", sendNow, json: #"{"sent":true}"#)
             try await hub.client.sendQueuedNow(key, revision: session.shownQueueRevision)

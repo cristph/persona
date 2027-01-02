@@ -916,6 +916,28 @@ class ChatQueueStripTest {
         assertEquals(1, queue.sentNow)
     }
 
+    /** The sent message went, and another device queued one with the same words: it is shown at once. */
+    @Test fun anotherCodexMessageWithTheSameWordsIsShownAtOnce() {
+        fun codex(revision: String) = Session(machineId = "box", sessionId = "s1", title = "Refactor", agent = "codex",
+            status = "working", queued = listOf("继续"),
+            capabilities = SessionCapabilities(send = true, queueSendNow = true, queueEdit = true, queueRevision = revision))
+        val queue = Queue()
+        var session by mutableStateOf(codex("rev-a"))
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, reduceMotion = true) {
+                ChatQueueStrip(session, queue, ChatComposerState(), {}, {}, initiallyExpanded = true)
+            }
+        }
+        rule.onNodeWithText("立即发送").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("rev-a"), queue.asked.map { it.capabilities?.queueRevision })
+        rule.onAllNodesWithText("继续").assertCountEquals(0)
+
+        session = codex("rev-b")
+        rule.waitForIdle()
+        rule.onAllNodesWithText("继续").assertCountEquals(1)
+    }
+
     /** The node could not read the queue: the messages stay, Send now goes until it can. */
     @Test fun aQueueTheNodeCouldNotReadOffersNoSendNow() {
         var unread by mutableStateOf(true)

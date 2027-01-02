@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,12 +27,12 @@ import persona.core.domain.models.keepingDetails
 @RunWith(Parameterized::class)
 class QueueSendNowFixtureTest(private val name: String, private val fixture: FixtureReader.Case) {
     @Test fun asksForTheQueueOnScreen() = runBlocking {
-        val case = fixture.value
-        val shown = case.getValue("rows").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
+        val expected = fixture.value.getValue("expected").jsonObject
+        val shown = fixture.value.getValue("input").jsonObject.getValue("rows").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
             .reduce { held, row -> row.keepingDetails(held) }
-        assertEquals(name, case.getValue("shows").jsonArray.map { it.jsonPrimitive.content }, shown.queued)
-        assertEquals(name, !case.getValue("offered").jsonPrimitive.boolean, shown.capabilities?.queueUnverified)
-        val request = case["request"] ?: return@runBlocking
+        assertEquals(name, expected.getValue("shows").jsonArray.map { it.jsonPrimitive.content }, shown.queued)
+        assertEquals(name, !expected.getValue("offered").jsonPrimitive.boolean, shown.capabilities?.queueUnverified)
+        val request = expected["request"] ?: return@runBlocking
         MockWebServer().use { server ->
             val http = OkHttpClient()
             val actions = HttpChatActions({ path, method, body ->
