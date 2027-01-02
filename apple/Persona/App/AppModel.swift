@@ -2573,8 +2573,8 @@ final class AppModel {
             DirectionFilings.shared.hello(group)
             if isHub { hubHellos += 1 }
             ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
-            // `assistant_pages` sent while the socket was down is gone: a hub with Dashboards has its places read again.
-            if isHub, hubHellos > 1, hello.features.contains(DashboardsUI.feature) { extensionPlacesChanged() }
+            // `assistant_pages` and badges sent while the socket was down may be gone: the extensions' places are read again.
+            if isHub, hubHellos > 1 { extensionPlacesChanged(missed: true) }
             ConversationTopicsStore.shared.reconnect(group: group, features: Set(hello.features), api: api(group))
             #if os(iOS)
             if isHub { HomeWidgetData.shared.intakeChanged() }

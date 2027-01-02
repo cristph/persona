@@ -611,7 +611,7 @@ import PersonaExtensionWire
         #expect(!page.changingNavBadge && page.navBadge == false && s.total.count == 1, "drawn until the list is in")
         list.finish(Self.badgeList(calendarOff: true, agenda: "14"))
         await saving.value
-        #expect(page.navBadge == false && s.total.count == 1 && page.error == nil)
+        #expect(page.navBadge == false && s.total.count == 1 && page.navBadgeError == nil)
         #expect(s.pages.map(\.badge?.text) == ["14", "2", "1"], "Settings' entries keep their badges")
         #expect(hub.sent("GET", Self.currentPath).count == 2)
     }
@@ -641,7 +641,7 @@ import PersonaExtensionWire
         hub.on("PUT", Self.badgeSwitch, json: Self.calendar(false))
         hub.on("GET", Self.currentPath) { _ in throw APIError(status: 502, message: "bad gateway") }
         await page.setNavBadge(false)
-        #expect(hub.sent("GET", Self.currentPath).count == 2 && page.error == nil)
+        #expect(hub.sent("GET", Self.currentPath).count == 2 && page.navBadgeError == nil)
         #expect(page.navBadge == false && !page.changingNavBadge && s.total.count == 1)
         hear(#"{"type":"extension_ui","extension":"calendar","id":"agenda","badge":{"text":"13"}}"#, s)
         #expect(page.navBadge == false, "an event without the preference says nothing of it")
@@ -667,12 +667,12 @@ import PersonaExtensionWire
         put.finish("")
         await first.value
         #expect(page.navBadge == true && s.total.count == 15 && !page.changingNavBadge)
-        #expect(page.error?.hasPrefix(String(localized: "Couldn't turn off the navigation badge")) == true)
+        #expect(page.navBadgeError?.hasPrefix(String(localized: "Couldn't turn off the navigation badge")) == true)
 
         // Another device turns it off while the next try is on its way.
         let second = Task { await page.setNavBadge(false) }
         await put.waitForRequest()
-        #expect(page.error == nil)
+        #expect(page.navBadgeError == nil)
         hear(#"{"type":"extension_ui","extension":"calendar","id":"agenda","badge":{"text":"12"},"badge_off":true}"#, s)
         put.finish("")
         await second.value
@@ -711,7 +711,7 @@ import PersonaExtensionWire
         await list.waitForRequest()
         hub.on("PUT", Self.badgeSwitch) { _ in throw APIError(status: 500, message: "internal") }
         await page.setNavBadge(true)
-        #expect(page.navBadge == false && s.total.count == 1 && page.error != nil)
+        #expect(page.navBadge == false && s.total.count == 1 && page.navBadgeError != nil)
         list.finish(Self.badgeList(calendarOff: true))
         await off.value
         #expect(page.navBadge == false && s.total.count == 1)
@@ -726,7 +726,7 @@ import PersonaExtensionWire
         await page.setNavBadge(false)
         hub.on("PUT", Self.badgeSwitch) { _ in throw APIError(status: 500, message: "internal") }
         await page.setNavBadge(true)
-        #expect(page.navBadge == false && s.total.count == 1 && page.error != nil)
+        #expect(page.navBadge == false && s.total.count == 1 && page.navBadgeError != nil)
         hear(#"{"type":"extension_ui","extension":"calendar","id":"agenda","badge":{"text":"12"},"badge_off":false}"#, s)
         #expect(page.navBadge == true && s.total.count == 15, "until the hub says something newer")
     }
@@ -752,7 +752,7 @@ import PersonaExtensionWire
         put.finish("")
         await saving.value
         #expect(toasts.map(\.message) == [Self.couldNotTurnOff] && toasts.first?.style == .error)
-        #expect(page.error == nil && again.error == nil && again.navBadge == true && s.total.count == 15)
+        #expect(page.navBadgeError == nil && again.navBadgeError == nil && again.navBadge == true && s.total.count == 15)
     }
 
     @Test func aSaveThatSucceedsAfterThePageWasLeftSaysNothing() async throws {
@@ -765,7 +765,7 @@ import PersonaExtensionWire
         }
         hub.on("GET", Self.currentPath, json: Self.badgeList(calendarOff: true))
         await page.setNavBadge(false)
-        #expect(toasts.isEmpty && page.error == nil && s.total.count == 1)
+        #expect(toasts.isEmpty && page.navBadgeError == nil && s.total.count == 1)
     }
 
     /// "moved": the same hub at another address by now, which may be why it failed.
@@ -782,7 +782,7 @@ import PersonaExtensionWire
         }
         await page.setNavBadge(false)
         let told = now == "moved" ? [Self.couldNotTurnOff] : []
-        #expect([page.error].compactMap { $0 } == (onScreen ? told : []))
+        #expect([page.navBadgeError].compactMap { $0 } == (onScreen ? told : []))
         #expect(toasts.map(\.message) == (onScreen ? [] : told))
     }
 
@@ -817,7 +817,7 @@ import PersonaExtensionWire
         let (s, page) = await calendarPage(hub, manager: "assistant-b")
         hub.on("PUT", Self.badgeSwitch, json: Self.calendar(false))
         await page.setNavBadge(false)
-        #expect(page.navBadge == false && !page.changingNavBadge && page.error == nil)
+        #expect(page.navBadge == false && !page.changingNavBadge && page.navBadgeError == nil)
         #expect(s.total.count == 15, "the calendar of the assistant in front counts")
         #expect(hub.sent("PUT", Self.badgeSwitch).map { $0.headers[APIClient.managerHeader] } == ["assistant-b"])
         #expect(hub.sent("GET", Self.currentPath).count == 1)

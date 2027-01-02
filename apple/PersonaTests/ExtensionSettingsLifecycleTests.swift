@@ -352,7 +352,7 @@ struct ExtensionSettingsLifecycleTests {
         }
         await page.setNavBadge(false)
         #expect(sent == .object(["enabled": .bool(false)]))
-        #expect(page.navBadge == false && !page.changingNavBadge && page.error == nil)
+        #expect(page.navBadge == false && !page.changingNavBadge && page.navBadgeError == nil)
         #expect(page.draft["value"] == .string("editing"))
     }
 
@@ -372,7 +372,10 @@ struct ExtensionSettingsLifecycleTests {
             await page.setNavBadge(on)
             #expect(page.navBadge == !on && !page.changingNavBadge)
             let words = on ? String(localized: "Couldn't turn on the navigation badge") : String(localized: "Couldn't turn off the navigation badge")
-            #expect(page.error?.hasPrefix(words) == true && toasts.isEmpty, "the page is there to say it")
+            #expect(page.navBadgeError?.hasPrefix(words) == true && toasts.isEmpty, "the page is there to say it")
+            client = hub.client
+            await page.load()
+            #expect(page.navBadgeError?.hasPrefix(words) == true, "a read of the page, such as one begun during the save, leaves it")
         }
     }
 
@@ -383,6 +386,6 @@ struct ExtensionSettingsLifecycleTests {
         await page.load()
         #expect(page.detail != nil && page.navBadge == nil, "no page in navigation, or an older hub")
         await page.setNavBadge(false)
-        #expect(hub.sent("PUT", "/api/v1/extensions/p/-/nav-badge").isEmpty && page.error == nil)
+        #expect(hub.sent("PUT", "/api/v1/extensions/p/-/nav-badge").isEmpty && page.navBadgeError == nil)
     }
 }

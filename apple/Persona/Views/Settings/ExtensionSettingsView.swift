@@ -107,6 +107,10 @@ struct ExtensionSettingsView<Configuration: View, AdvancedInformation: View>: Vi
                     isOn: Binding(get: { on }, set: { on in Task { await page.setNavBadge(on) } })
                 )
                 .disabled(busy || page.changingNavBadge)
+                if let error = page.navBadgeError {
+                    Text(error).font(Theme.Font.label).foregroundStyle(Theme.danger).textSelection(.enabled)
+                        .accessibilityIdentifier("plugin-nav-badge-error")
+                }
             }
         }
     }
