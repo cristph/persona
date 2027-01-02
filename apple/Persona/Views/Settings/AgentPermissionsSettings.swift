@@ -656,6 +656,10 @@ import SwiftUI
                                     legacyOrchestrationPolicy: assistant?.orchestrationPolicy)
     }
 
+    /// What a control of the 3+1 page edits, when it was drawn for `manager`: nothing once the page shows another
+    /// assistant, whose draft it would change.
+    func editing(for manager: String?) -> AgentPermissionsModel? { stillShows(manager) ? self : nil }
+
     /// Selects one of the three presets in the unsaved draft. Nothing is written until `savePolicyDraft`.
     func selectPreset(_ preset: PermissionPreset) {
         guard policySupported, preset.isSelectable, !savingPolicy, let policy = PermissionPolicy.preset(preset) else { return }
@@ -1602,12 +1606,13 @@ struct Permissions3Plus1Section: View {
     // MARK: Presets
 
     private var presetsSection: some View {
-        Section {
+        let manager = model.assistant?.manager
+        return Section {
             ForEach(PermissionPreset.selectable, id: \.rawValue) { preset in
                 let chosen = model.draftPreset == preset
                 Button {
                     Haptics.tap()
-                    model.selectPreset(preset)
+                    model.editing(for: manager)?.selectPreset(preset)
                 } label: {
                     HStack(alignment: .top, spacing: Theme.Space.s) {
                         ThemedIcon(chosen ? Theme.Icon.successFilled : Theme.Icon.unchecked)
@@ -1648,9 +1653,10 @@ struct Permissions3Plus1Section: View {
 
     private func workspaceSection(_ draft: PermissionPolicy) -> some View {
         let tier = draft.workspace.tier
+        let manager = model.assistant?.manager
         return Section {
             Picker(selection: Binding(get: { tier.rawValue }, set: { raw in
-                if let next = PermissionWorkspaceTier.all.first(where: { $0.rawValue == raw }) { model.setWorkspaceTier(next) }
+                if let next = PermissionWorkspaceTier.all.first(where: { $0.rawValue == raw }) { model.editing(for: manager)?.setWorkspaceTier(next) }
             })) {
                 if !PermissionWorkspaceTier.all.contains(tier) {
                     Text(PermissionPolicyCopy.unknownTierTitle).lineLimit(1).tag(tier.rawValue)
@@ -1673,7 +1679,7 @@ struct Permissions3Plus1Section: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if tier == .fullAccess {
-                Toggle(isOn: Binding(get: { draft.workspace.confirmHighRiskChanges }, set: { model.setConfirmHighRisk($0) })) {
+                Toggle(isOn: Binding(get: { draft.workspace.confirmHighRiskChanges }, set: { model.editing(for: manager)?.setConfirmHighRisk($0) })) {
                     VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                         Text(PermissionPolicyCopy.confirmHighRiskTitle)
                             .font(Theme.Font.body)
@@ -1700,14 +1706,15 @@ struct Permissions3Plus1Section: View {
     // MARK: Track 2 — Outward & Personal Domains
 
     private func personalSection(_ draft: PermissionPolicy) -> some View {
-        Section {
+        let manager = model.assistant?.manager
+        return Section {
             ForEach(PermissionPersonalDomain.allCases) { domain in
                 let current = domain.policy(draft)
                 let tier = current.tier
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Picker(selection: Binding(get: { tier.rawValue }, set: { raw in
                         if let next = PermissionPersonalTier.all.first(where: { $0.rawValue == raw }) {
-                            model.setPersonalTier(domain, next)
+                            model.editing(for: manager)?.setPersonalTier(domain, next)
                         }
                     })) {
                         if !PermissionPersonalTier.all.contains(tier) {
@@ -1751,14 +1758,15 @@ struct Permissions3Plus1Section: View {
     // MARK: Track 3 — Credentials & Sovereignty
 
     private func credentialsSection(_ draft: PermissionPolicy) -> some View {
-        Section {
+        let manager = model.assistant?.manager
+        return Section {
             ForEach(PermissionCredentialDomain.allCases) { domain in
                 let current = domain.policy(draft)
                 let tier = current.tier
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     Picker(selection: Binding(get: { tier.rawValue }, set: { raw in
                         if let next = PermissionCredentialTier.all.first(where: { $0.rawValue == raw }) {
-                            model.setCredentialTier(domain, next)
+                            model.editing(for: manager)?.setCredentialTier(domain, next)
                         }
                     })) {
                         if !PermissionCredentialTier.all.contains(tier) {
@@ -1804,10 +1812,11 @@ struct Permissions3Plus1Section: View {
     private func triggerSection(_ draft: PermissionPolicy) -> some View {
         let automation = draft.trigger.automationTier
         let external = draft.trigger.externalTier
+        let manager = model.assistant?.manager
         return Section {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Picker(selection: Binding(get: { automation.rawValue }, set: { raw in
-                    if let next = PermissionAutomationTier.all.first(where: { $0.rawValue == raw }) { model.setAutomationTier(next) }
+                    if let next = PermissionAutomationTier.all.first(where: { $0.rawValue == raw }) { model.editing(for: manager)?.setAutomationTier(next) }
                 })) {
                     if !PermissionAutomationTier.all.contains(automation) {
                         Text(PermissionPolicyCopy.unknownTierTitle).lineLimit(1).tag(automation.rawValue)
@@ -1841,7 +1850,7 @@ struct Permissions3Plus1Section: View {
             }
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Picker(selection: Binding(get: { external.rawValue }, set: { raw in
-                    if let next = PermissionExternalTier.all.first(where: { $0.rawValue == raw }) { model.setExternalTier(next) }
+                    if let next = PermissionExternalTier.all.first(where: { $0.rawValue == raw }) { model.editing(for: manager)?.setExternalTier(next) }
                 })) {
                     if !PermissionExternalTier.all.contains(external) {
                         Text(PermissionPolicyCopy.unknownTierTitle).lineLimit(1).tag(external.rawValue)
@@ -1929,7 +1938,7 @@ struct Permissions3Plus1Section: View {
         return Section {
             HStack(spacing: Theme.Space.s) {
                 Spacer(minLength: 0)
-                Button(PermissionPolicyCopy.discardChanges) { model.discardPolicyDraft() }
+                Button(PermissionPolicyCopy.discardChanges) { model.editing(for: manager)?.discardPolicyDraft() }
                     .themedButton()
                     .disabled(!model.hasUnsavedPolicyChanges || model.savingPolicy)
                     .accessibilityIdentifier("permission-policy.discard")

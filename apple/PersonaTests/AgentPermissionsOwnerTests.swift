@@ -363,6 +363,36 @@ extension AgentPermissionsModel {
         #expect(rig.tiers["work"] == "acceptEdits")
     }
 
+    /// An edit of each kind the 3+1 page offers, made on a page that was drawn for the first assistant.
+    @Test func anEditOfThePolicyDoesNotReachAnAssistantThatArrivesFirst() async throws {
+        let edits: [@MainActor (AgentPermissionsModel?) -> Void] = [
+            { $0?.selectPreset(.developerVelocity) },
+            { $0?.setWorkspaceTier(.askEveryTime) },
+            { $0?.setConfirmHighRisk(true) },
+            { $0?.setPersonalTier(.moneySpending, .disabled) },
+            { $0?.setCredentialTier(.passwordsLogin, .disabled) },
+            { $0?.setAutomationTier(.draft) },
+            { $0?.setExternalTier(.ignore) },
+        ]
+        for (number, edit) in edits.enumerated() {
+            let rig = TwoAssistants(presets: ["assistant": .fullCustody, "work": .fullCustody])
+            let model = try rig.page()
+            var drawnFor: String?
+            try await rig.switchDefault(on: model) { drawnFor = model.assistant?.manager }
+            edit(model.editing(for: drawnFor))
+            #expect(!model.hasUnsavedPolicyChanges, "edit \(number)")
+            await saveButton(of: model)()
+            #expect(rig.writes.isEmpty, "edit \(number)")
+
+            // The page drawn for "work" edits and saves, and the first one's Discard does not undo it.
+            edit(model.editing(for: "work"))
+            model.editing(for: drawnFor)?.discardPolicyDraft()
+            #expect(model.hasUnsavedPolicyChanges, "edit \(number)")
+            await saveButton(of: model)()
+            #expect(rig.writes.map(\.manager) == ["work"], "edit \(number)")
+        }
+    }
+
     @Test func aPolicySaveDoesNotReachAnAssistantThatArrivesFirst() async throws {
         let rig = TwoAssistants(presets: ["assistant": .strictControl, "work": .strictControl])
         rig.unreconciled = ["work"]
@@ -394,7 +424,9 @@ extension AgentPermissionsModel {
 
         rig.presets = ["assistant": .strictControl]
         await model.load()
-        model.selectPreset(.developerVelocity)
+        let drawnFor = model.assistant?.manager
+        await model.load()
+        model.editing(for: drawnFor)?.selectPreset(.developerVelocity)
         tap = saveButton(of: model)
         await model.load()
         await tap?()
@@ -501,7 +533,7 @@ extension AgentPermissionsModel {
                     case (false, 0), (false, 1): await model.chooseUnifiedTier(tier, for: page.manager)
                     case (false, 2): if let dialog = page.fullAccess { await model.confirmFullAccess(dialog) }
                     case (false, _): model.cancelFullAccess()
-                    case (true, 0): model.selectPreset(preset)
+                    case (true, 0): model.editing(for: page.manager)?.selectPreset(preset)
                     case (true, 1): await model.savePolicyDraft(for: page.manager)
                     case (true, 2): if let dialog = page.policy { await model.confirmPolicyEscalation(dialog) }
                     case (true, _): model.cancelPolicyEscalation()
