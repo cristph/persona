@@ -96,10 +96,12 @@ internal fun StandingAuthorizationsPage(
         assistantManagement?.let { PermissionPolicyModel(it) }
     }
     val policyState = policyModel?.state?.collectAsState()?.value
+    /** What an edit on this page changes: nothing once a refresh has brought in an assistant that is not drawn yet. */
+    fun edited(): PermissionPolicyModel? = policyModel?.takeIf { it.state.value.manager == policyState?.manager }
     var personaExpanded by remember(hubId) { mutableStateOf(false) }
     var permSheet by remember(hubId) { mutableStateOf<AgentPermissionSheet?>(null) }
-    var policySheet by remember(hubId) { mutableStateOf<PermissionPolicySheet?>(null) }
-    // Confirms for the assistant whose settings are shown: another one's close it.
+    // Both are for the assistant whose settings are shown: another one's close them.
+    var policySheet by remember(policyModel, policyState?.manager) { mutableStateOf<PermissionPolicySheet?>(null) }
     var confirmingFullAccess by remember(agentPermsModel, agentPermsState?.config?.manager) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var selectedId by remember(pinned) { mutableStateOf<String?>(null) }
@@ -152,17 +154,17 @@ internal fun StandingAuthorizationsPage(
         }
         val policyActions = PermissionPolicyActions(
             onReload = ::reloadPermissions,
-            onSelectPreset = { policyModel?.selectPreset(it) },
-            onSetWorkspaceTier = { policyModel?.setWorkspaceTier(it) },
-            onSetConfirmHighRisk = { policyModel?.setConfirmHighRisk(it) },
-            onSetPersonalTier = { domain, tier -> policyModel?.setPersonalTier(domain, tier) },
-            onSetCredentialTier = { domain, tier -> policyModel?.setCredentialTier(domain, tier) },
-            onSetAutomationTier = { policyModel?.setAutomationTier(it) },
-            onSetExternalTier = { policyModel?.setExternalTier(it) },
-            onSave = { scope.launch { policyModel?.save() } },
+            onSelectPreset = { edited()?.selectPreset(it) },
+            onSetWorkspaceTier = { edited()?.setWorkspaceTier(it) },
+            onSetConfirmHighRisk = { edited()?.setConfirmHighRisk(it) },
+            onSetPersonalTier = { domain, tier -> edited()?.setPersonalTier(domain, tier) },
+            onSetCredentialTier = { domain, tier -> edited()?.setCredentialTier(domain, tier) },
+            onSetAutomationTier = { edited()?.setAutomationTier(it) },
+            onSetExternalTier = { edited()?.setExternalTier(it) },
+            onSave = { scope.launch { policyState?.let { policyModel.save(shown = it) } } },
             onDiscard = { policyModel?.discard() },
-            onReconfirm = { scope.launch { policyModel?.reconfirmMigration() } },
-            onDowngrade = { scope.launch { policyModel?.downgradeToStrictControl() } },
+            onReconfirm = { scope.launch { policyState?.let { policyModel.reconfirmMigration(shown = it) } } },
+            onDowngrade = { scope.launch { policyState?.let { policyModel.downgradeToStrictControl(shown = it) } } },
             onOpenSheet = { policySheet = it },
         )
         fun hold(grant: StandingAuthorization) {
@@ -296,19 +298,19 @@ internal fun StandingAuthorizationsPage(
             state = policyState,
             onDismiss = { policySheet = null },
             onSelectPersonalTier = { domain, tier ->
-                policyModel.setPersonalTier(domain, tier)
+                edited()?.setPersonalTier(domain, tier)
                 policySheet = null
             },
             onSelectCredentialTier = { domain, tier ->
-                policyModel.setCredentialTier(domain, tier)
+                edited()?.setCredentialTier(domain, tier)
                 policySheet = null
             },
             onSelectAutomationTier = { tier ->
-                policyModel.setAutomationTier(tier)
+                edited()?.setAutomationTier(tier)
                 policySheet = null
             },
             onSelectExternalTier = { tier ->
-                policyModel.setExternalTier(tier)
+                edited()?.setExternalTier(tier)
                 policySheet = null
             },
         )

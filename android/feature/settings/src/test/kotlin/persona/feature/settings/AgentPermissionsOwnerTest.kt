@@ -10,41 +10,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.lang.reflect.Proxy
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import persona.core.contracts.StandingAuthorizationList
 import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.ModelCatalog
 import persona.core.contracts.api.ModelConfiguration
-import persona.core.contracts.api.PermissionMigrationSource
-import persona.core.contracts.api.PermissionMigrationView
-import persona.core.contracts.api.PermissionPolicyProjection
 import persona.core.contracts.api.PermissionPolicyWrite
 import persona.core.contracts.api.PermissionPreset
 import persona.core.contracts.api.PermissionTier
-import persona.core.contracts.api.StandingAuthorizationsSource
-import persona.core.contracts.api.permissionPresetPolicy
 import persona.core.designsystem.PersonaTheme
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
@@ -61,6 +59,28 @@ class AgentPermissionsOwnerTest {
 
     /** The assistant picked in the app (null: the default, which its client does not name) and the owner of its settings. */
     private val selections = listOf(null to "assistant", "work" to "work")
+
+    /** The owner the page's settings name before and after the default changes; null: that hub names none. */
+    private val switches = listOf("assistant" to "work", null to "work", "assistant" to null)
+
+    private fun show(models: ModelConfiguration? = null, management: () -> AssistantManagement) = rule.setContent {
+        PersonaTheme(reduceMotion = true) {
+            Box(Modifier.width(400.dp).height(1200.dp)) {
+                StandingAuthorizationsPage(
+                    NoGrants, emptyList(), onBack = {}, models = models, assistantManagement = management(),
+                )
+            }
+        }
+    }
+
+    /** A catalog with a [tier], which names no assistant; it cannot be read while [fails]. */
+    private class Catalog(var tier: PermissionTier? = PermissionTier.Auto) : ModelConfiguration by unexpected() {
+        var fails = false
+        override suspend fun catalog(): ModelCatalog {
+            if (fails) throw HubFailure(HubError.Server, status = 503)
+            return ModelCatalog(permissionTier = tier)
+        }
+    }
 
     @Test fun tierIsSavedToTheLoadedAssistantAndReadBack() = runBlocking {
         for ((selected, owner) in selections) {
@@ -206,6 +226,8 @@ class AgentPermissionsOwnerTest {
                 hub.duringWrite = {
                     if (switched) hub.default = "work"
                     page.load()
+                    // From here a refresh fails, so nothing repairs the next assistant's page.
+                    if (switched) hub.beforeRead = { throw HubFailure(HubError.Server, status = 503) }
                     refusal?.let { throw it }
                 }
                 page.save()
@@ -223,6 +245,117 @@ class AgentPermissionsOwnerTest {
                 assertEquals("$case: nothing is left to confirm", 1, hub.writes.size)
             }
         }
+    }
+
+    @Test fun aLateTierAnswerLeavesTheAssistantShownNowAlone() = runBlocking {
+        for ((before, after) in switches) for (answer in listOf("saved", "unconfirmed", "refused")) {
+            val case = "$before to $after, $answer"
+            val hub = TwoAssistants(::tierSettings)
+            hub.ownerRequired = before != null && after != null
+            hub.saved["assistant"] = tierSettings("assistant").copy(manager = before)
+            hub.saved["work"] = tierSettings("work").copy(manager = after, permissionTier = PermissionTier.AcceptEdits)
+            val page = AgentPermissionsModel(models = null, assistant = hub.client())
+            page.load()
+            hub.duringWrite = {
+                hub.default = "work"
+                page.load()
+                // From here a refresh fails, so nothing repairs the new assistant's settings if they are replaced.
+                hub.beforeRead = { throw HubFailure(HubError.Server, status = 503) }
+                if (answer == "refused") throw HubFailure(HubError.Server, status = 400)
+            }
+            if (answer == "unconfirmed") hub.echo = { it.copy(permissionTier = PermissionTier.Default) }
+            page.saveUnifiedTier(PermissionTier.Auto, confirmFullAccess = false)
+
+            val shown = page.state.value
+            assertEquals(case, listOf(before), hub.writes.map { it.first })
+            assertEquals(case, after, shown.config?.manager)
+            assertEquals(case, PermissionTier.AcceptEdits, shown.unifiedTier)
+            assertNull(case, shown.notice)
+            assertNull(case, shown.loadError)
+            assertFalse(case, shown.saving)
+
+            hub.duringWrite = {}
+            hub.echo = { it }
+            page.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = false)
+            assertEquals("$case: Full access still asks first", 1, hub.writes.size)
+            page.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = true)
+            assertEquals(case, listOf(before, after), hub.writes.map { it.first })
+        }
+    }
+
+    @Test fun aRefreshOvertakenByANewerOneChangesNothing() = runBlocking {
+        for (fails in listOf(false, true)) {
+            val hub = TwoAssistants(::tierSettings)
+            val page = AgentPermissionsModel(models = null, assistant = hub.client())
+            page.load()
+            val arrival = CompletableDeferred<Unit>()
+            hub.afterRead = { arrival.await(); if (fails) throw HubFailure(HubError.Server, status = 503) }
+            val save = launch(start = CoroutineStart.UNDISPATCHED) {
+                page.saveUnifiedTier(PermissionTier.Auto, confirmFullAccess = false)
+            }
+            // The save is done and its own refresh is still out when a newer one brings in the next assistant.
+            assertEquals(PermissionTier.Auto, hub.saved.getValue("assistant").permissionTier)
+            hub.afterRead = {}
+            hub.default = "work"
+            page.load()
+            arrival.complete(Unit)
+            save.join()
+
+            val shown = page.state.value
+            assertEquals("fails=$fails", "work", shown.config?.manager)
+            assertEquals("fails=$fails", PermissionTier.Default, shown.unifiedTier)
+            assertNull("fails=$fails: the last save was not this assistant's", shown.notice)
+            assertNull("fails=$fails", shown.loadError)
+            assertFalse("fails=$fails", shown.loading || shown.saving)
+        }
+    }
+
+    @Test fun aRefreshFromBeforeASaveDoesNotBringTheOldPermissionBack() = runBlocking {
+        for ((selected, _) in selections) {
+            val tiers = TwoAssistants(::tierSettings)
+            val tierPage = AgentPermissionsModel(models = null, assistant = tiers.client(selected))
+            tierPage.load()
+            var arrival = CompletableDeferred<Unit>()
+            tiers.afterRead = { arrival.await() }
+            val tierRead = launch(start = CoroutineStart.UNDISPATCHED) { tierPage.load() }
+            tiers.afterRead = {}
+            tierPage.saveUnifiedTier(PermissionTier.Auto, confirmFullAccess = false)
+            arrival.complete(Unit)
+            tierRead.join()
+            assertEquals(PermissionTier.Auto, tierPage.state.value.unifiedTier)
+
+            val policies = TwoAssistants { policySettings(it, PermissionPreset.DeveloperVelocity) }
+            val policyPage = PermissionPolicyModel(policies.client(selected))
+            policyPage.load()
+            arrival = CompletableDeferred()
+            policies.afterRead = { arrival.await() }
+            val policyRead = launch(start = CoroutineStart.UNDISPATCHED) { policyPage.load() }
+            policies.afterRead = {}
+            policyPage.downgradeToStrictControl()
+            arrival.complete(Unit)
+            policyRead.join()
+            assertEquals(PermissionPreset.StrictControl, policyPage.state.value.savedPreset)
+        }
+    }
+
+    @Test fun whatASaveSaidGoesAwayWithItsAssistant() = runBlocking {
+        val tiers = TwoAssistants(::tierSettings)
+        val tierPage = AgentPermissionsModel(models = null, assistant = tiers.client())
+        tierPage.load()
+        tierPage.saveUnifiedTier(PermissionTier.Auto, confirmFullAccess = false)
+        assertNotNull(tierPage.state.value.notice)
+        tiers.default = "work"
+        tierPage.load()
+        assertNull(tierPage.state.value.notice)
+
+        val policies = TwoAssistants(::policySettings)
+        val policyPage = PermissionPolicyModel(policies.client())
+        policyPage.load()
+        policyPage.downgradeToStrictControl()
+        assertNotNull(policyPage.state.value.notice)
+        policies.default = "work"
+        policyPage.load()
+        assertNull(policyPage.state.value.notice)
     }
 
     @Test fun aTierChosenOnAPageOfAnotherAssistantOrBeforeLoadingIsNotSaved() = runBlocking {
@@ -245,9 +378,7 @@ class AgentPermissionsOwnerTest {
 
     @Test fun theTierShownComesFromTheSettingsASaveGoesTo() = runBlocking {
         // The default changed between the two reads: the catalog, which names no assistant, has the other one's tier.
-        val models = object : ModelConfiguration by unexpected() {
-            override suspend fun catalog() = ModelCatalog(permissionTier = PermissionTier.Auto)
-        }
+        val models = Catalog()
         val hub = TwoAssistants(::tierSettings)
         val page = AgentPermissionsModel(models, hub.client())
         page.load()
@@ -261,18 +392,55 @@ class AgentPermissionsOwnerTest {
         assertTrue(older.state.value.unifiedTierExplicit)
     }
 
+    @Test fun aTierPickedWhenOnlyTheCatalogLoadedSaysThatItWasNotSaved() = runBlocking {
+        val hub = TwoAssistants(::tierSettings)
+        hub.beforeRead = { throw HubFailure(HubError.Server, status = 503) }
+        val page = AgentPermissionsModel(Catalog(), hub.client())
+        page.load()
+        assertEquals("the page offers the catalog's tiers", PermissionTier.Auto, page.state.value.unifiedTier)
+        page.saveUnifiedTier(PermissionTier.Default, confirmFullAccess = false)
+        assertTrue(hub.writes.isEmpty())
+        assertNotNull(page.state.value.notice)
+        assertTrue(page.state.value.noticeError)
+    }
+
+    @Test fun theNextAssistantIsNotShownWithTheCatalogOfThePreviousOne() = runBlocking {
+        // "work" has no tier of its own yet. The hub leaves the field that would say so out.
+        val hub = TwoAssistants { tierSettings(it).copy(permissionTierExplicit = if (it == "work") null else true) }
+        val models = Catalog()
+        val page = AgentPermissionsModel(models, hub.client())
+        page.load()
+        models.fails = true
+        page.load()
+        assertEquals("the same assistant keeps its last one", PermissionTier.Auto, page.state.value.catalogPermissionTier)
+
+        hub.default = "work"
+        page.load()
+        assertFalse(page.state.value.unifiedTierExplicit)
+        page.saveUnifiedTier(PermissionTier.Default, confirmFullAccess = false)
+        assertEquals("so its first tier can be the one it shows", listOf("work"), hub.writes.map { it.first })
+    }
+
+    @Test fun settingsThatCouldNotBeReadAgainAreNotShownWithTheCatalogOfTheNextAssistant() = runBlocking {
+        // The reverse: "assistant" has no tier of its own yet, and the catalog already answers for "work", which has.
+        val hub = TwoAssistants { tierSettings(it).copy(permissionTierExplicit = null) }
+        val models = Catalog(tier = null)
+        val page = AgentPermissionsModel(models, hub.client())
+        page.load()
+        models.tier = PermissionTier.Auto
+        hub.beforeRead = { throw HubFailure(HubError.Server, status = 503) }
+        page.load()
+        assertFalse(page.state.value.unifiedTierExplicit)
+        page.saveUnifiedTier(PermissionTier.Default, confirmFullAccess = false)
+        assertEquals(listOf("assistant"), hub.writes.map { it.first })
+    }
+
     @Test fun aRefreshFromAnotherAssistantClosesTheFullAccessConfirmationAndSavesNothing() {
         val hub = TwoAssistants(::tierSettings)
         val management = hub.client()
         // Its catalog cannot be read, so the page keeps offering Reload.
         val models = object : ModelConfiguration by unexpected() {}
-        rule.setContent {
-            PersonaTheme(reduceMotion = true) {
-                Box(Modifier.width(400.dp).height(1200.dp)) {
-                    StandingAuthorizationsPage(NoGrants, emptyList(), onBack = {}, models = models, assistantManagement = management)
-                }
-            }
-        }
+        show(models) { management }
         /** Starts a reload. Completing the result delivers the other assistant's settings. */
         fun reload(): CompletableDeferred<Unit> {
             val arrival = CompletableDeferred<Unit>()
@@ -312,16 +480,61 @@ class AgentPermissionsOwnerTest {
         rule.runOnIdle { assertEquals(listOf("work"), hub.writes.map { it.first }) }
     }
 
+    /** Pulls to refresh and waits until the hub is asked. Completing the result lets its answer through. */
+    private fun refreshOut(hub: TwoAssistants): CompletableDeferred<Unit> {
+        val arrival = CompletableDeferred<Unit>()
+        var asked = false
+        rule.runOnIdle { hub.beforeRead = { asked = true; arrival.await() } }
+        rule.pullToRefresh()
+        rule.waitUntil(5_000) { asked }
+        return arrival
+    }
+
+    @Test fun aListOfChoicesClosesWithTheAssistantItWasOpenedFor() {
+        val hub = TwoAssistants(::policySettings)
+        val management = hub.client()
+        show { management }
+        val arrival = refreshOut(hub)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("permission-policy-automation-tier"))
+        rule.onNodeWithTag("permission-policy-automation-tier").performClick()
+        rule.onNodeWithText("Full delegation").assertIsDisplayed()
+
+        rule.runOnIdle { hub.default = "work"; arrival.complete(Unit) }
+        rule.onAllNodesWithText("Full delegation").assertCountEquals(0)
+    }
+
+    @Test fun aPolicyButtonTappedOnThePageOfAnotherAssistantChangesNothing() {
+        val hub = TwoAssistants { policySettings(it, PermissionPreset.FullCustody, reconcile = true) }
+        val management = hub.client()
+        show { management }
+        for (button in listOf("reconfirm", "downgrade", "save", "preset-developer_velocity")) {
+            val arrival = refreshOut(hub)
+            // The next assistant's settings have arrived, but the page still shows the previous one when the owner taps.
+            rule.mainClock.autoAdvance = false
+            rule.runOnIdle {
+                hub.default = if (hub.default == "work") "assistant" else "work"
+                arrival.complete(Unit)
+            }
+            rule.onNodeWithTag("permission-policy-$button").performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.autoAdvance = true
+            rule.onAllNodesWithTag("permission-policy-unsaved-banner").assertCountEquals(0)
+            rule.runOnIdle { assertEquals(button, emptyList<String>(), hub.writes.map { it.first }) }
+        }
+
+        rule.onNodeWithTag("permission-policy-downgrade").performClick()
+        rule.runOnIdle { assertEquals(listOf(hub.default), hub.writes.map { it.first }) }
+    }
+
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    @Test fun anOwnerCanCancelConfirmComeBackAndSwitchOnTheFourTierPage() = rule.walk(PermissionPage.FourTiers)
+
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    @Test fun anOwnerCanCancelConfirmComeBackAndSwitchOnThePolicyPage() = rule.walk(PermissionPage.ThreePlusOne)
+
     @Test fun aTierPickedAfterSwitchingAssistantsIsSavedToTheOneShown() {
         val hub = TwoAssistants(::tierSettings)
         var management by mutableStateOf(hub.client())
-        rule.setContent {
-            PersonaTheme(reduceMotion = true) {
-                Box(Modifier.width(400.dp).height(1200.dp)) {
-                    StandingAuthorizationsPage(NoGrants, emptyList(), onBack = {}, assistantManagement = management)
-                }
-            }
-        }
+        show { management }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("unified-permission-tier-auto").fetchSemanticsNodes().isNotEmpty() }
         rule.runOnIdle { management = hub.client("work") }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("unified-permission-tier-auto").fetchSemanticsNodes().isNotEmpty() }
@@ -333,13 +546,7 @@ class AgentPermissionsOwnerTest {
     @Test fun fullAccessConfirmationClosesWhenAnotherAssistantIsShown() {
         val hub = TwoAssistants(::tierSettings)
         var management by mutableStateOf(hub.client())
-        rule.setContent {
-            PersonaTheme(reduceMotion = true) {
-                Box(Modifier.width(400.dp).height(1200.dp)) {
-                    StandingAuthorizationsPage(NoGrants, emptyList(), onBack = {}, assistantManagement = management)
-                }
-            }
-        }
+        show { management }
         fun chooseFullAccess() {
             rule.waitUntil(5_000) {
                 rule.onAllNodesWithTag("unified-permission-tier-bypassPermissions").fetchSemanticsNodes().isNotEmpty()
@@ -359,73 +566,4 @@ class AgentPermissionsOwnerTest {
         rule.waitUntil(5_000) { hub.writes.isNotEmpty() }
         rule.runOnIdle { assertEquals(listOf("work"), hub.writes.map { it.first }) }
     }
-}
-
-private fun tierSettings(owner: String) = AssistantConfig(
-    manager = owner,
-    permissionTier = PermissionTier.Default,
-    permissionTierExplicit = true,
-    permissionTiers = PermissionTier.ALL,
-)
-
-private fun policySettings(owner: String, preset: PermissionPreset = PermissionPreset.StrictControl) = AssistantConfig(
-    manager = owner,
-    permissionPolicy = projection(preset),
-    permissionMigration = PermissionMigrationView(
-        source = PermissionMigrationSource.ExplicitPolicy, legacyMixed = false, reconciliationRequired = false,
-    ),
-)
-
-private fun projection(preset: PermissionPreset) =
-    PermissionPolicyProjection(preset, checkNotNull(permissionPresetPolicy(preset)))
-
-/** Two assistants behind one hub that refuses, as the server does, a permission write that names neither. */
-private class TwoAssistants(settings: (String) -> AssistantConfig) {
-    val saved = listOf("assistant", "work").associateWith(settings).toMutableMap()
-    val writes = mutableListOf<Pair<String?, AssistantConfigUpdate>>()
-    var default = "assistant"
-    var beforeRead: suspend () -> Unit = {}
-
-    /** Runs once a write has reached the hub, before its answer arrives. */
-    var duringWrite: suspend () -> Unit = {}
-
-    fun savedByOther(owner: String): AssistantConfig = saved.entries.single { it.key != owner }.value
-
-    /** What Settings holds for the picked assistant; the default's names none. */
-    fun client(named: String? = null): AssistantManagement = Client(named)
-
-    private inner class Client(private val named: String?) : AssistantManagement by unexpected() {
-        override fun forManager(manager: String?): AssistantManagement = Client(manager?.takeIf(String::isNotBlank))
-
-        override suspend fun config(): AssistantConfig {
-            beforeRead()
-            return saved.getValue(named ?: default)
-        }
-
-        override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
-            writes += named to update
-            val owner = named ?: throw HubFailure(HubError.Server, status = 400)
-            val policy = update.permissionPolicy as PermissionPolicyWrite.Preset?
-            val answer = saved.getValue(owner).let { current ->
-                current.copy(
-                    permissionTier = update.permissionTier ?: current.permissionTier,
-                    permissionPolicy = policy?.let { projection(it.preset) } ?: current.permissionPolicy,
-                )
-            }
-            duringWrite()
-            saved[owner] = answer
-            return answer
-        }
-    }
-}
-
-private inline fun <reified T : Any> unexpected(): T = Proxy.newProxyInstance(
-    T::class.java.classLoader, arrayOf(T::class.java),
-) { _, method, _ -> error("unexpected ${method.name}") } as T
-
-private object NoGrants : StandingAuthorizationsSource {
-    override val hubIdentity: StateFlow<String> = MutableStateFlow("hub")
-    override fun pinned(): StandingAuthorizationsSource = this
-    override suspend fun list() = StandingAuthorizationList(1, emptyList())
-    override suspend fun revoke(id: String) = error("unexpected revoke")
 }
