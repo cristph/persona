@@ -3,7 +3,7 @@
 // settings page, the badge leaves all three without a reload, with what a screen reader says for it; the page stays, a new
 // badge does not bring it back and neither does a reload. With the page under More, More has no mark for it either. Turned
 // on again from the phone, all three show the badge of that moment. `--fail`: a hub that cannot save puts the switch and
-// the badge back and says so. `--old-hub`: a hub from before the setting offers no switch and the badge counts as before.
+// the badge back and says so, also when the owner left the settings page before it answered. `--old-hub`: a hub from before the setting offers no switch and the badge counts as before.
 // Screenshots of the sidebar and the settings page, on and off, light and dark, wide and phone.
 //
 // Start the mock with MOCK_EXTENSIONS=1 MOCK_NAV_BADGE=1 (MOCK_NAV_BADGE=fail for --fail, without it for --old-hub), and
@@ -101,6 +101,25 @@ async function openSwitch(p) {
   await control.evaluate((e) => e.scrollIntoView({ block: "center" }));
   return control;
 }
+const isSave = (url) => url.pathname.endsWith("/-/nav-badge");
+/** The owner taps the switch and goes to look at the sidebar before the hub, slow this time, has answered. Returns what
+ *  became of the save: the hub's status, or the browser's reason when it was cancelled. */
+async function tapAndLeave(p) {
+  const control = await openSwitch(p);
+  await p.route(isSave, async (route) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue().catch(() => {}); // cancelled meanwhile
+  });
+  const end = Promise.race([
+    p.waitForEvent("response", (r) => isSave(new URL(r.url()))).then((r) => r.status()),
+    p.waitForEvent("requestfailed", (r) => isSave(new URL(r.url()))).then((r) => r.failure()?.errorText),
+  ]).finally(() => p.unroute(isSave));
+  end.catch(() => {});
+  await control.click();
+  await p.locator('a[href="/kb"]').first().click();
+  await p.waitForURL("**/kb");
+  return { end };
+}
 const isOn = async (control) => (await control.getAttribute("aria-checked")) === "true";
 const shot = (p, name) => p.screenshot({ path: join(shots, `${name}.png`), animations: "disabled" });
 
@@ -117,12 +136,21 @@ try {
     check("an older hub: no switch", (await wide.getByRole("switch", { name: TITLE }).count()) === 0);
   } else if (mode === "fail") {
     const control = await openSwitch(wide);
+    const told = (name) => wide.getByText("Couldn't turn off the navigation badge").first().waitFor({ timeout: 10_000 }).then(() => check(name, true), () => check(name, false));
     await control.click();
-    await wide.getByText("Couldn't turn off the navigation badge").first().waitFor({ timeout: 10_000 }).then(() => check("a failed save says so", true), () => check("a failed save says so", false));
+    await told("a failed save says so");
     check("a failed save puts the switch back", await isOn(control));
     await shot(wide, "settings-failed-light");
     await overview(wide);
     await says(wide, "a failed save leaves the badge", "3");
+
+    const left = await tapAndLeave(wide);
+    await says(wide, "the badge is gone while the save is on its way", "");
+    const status = await left.end;
+    check("leaving the page does not cancel the save", status === 500, status);
+    await told("a save that fails after the page was left says so too");
+    await says(wide, "and the badge is back", "3");
+    await shot(wide, "left-failed-light");
   } else {
     await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
     const rail = await device({ width: 1440, height: 900, rail: true });
@@ -189,6 +217,15 @@ try {
     await says(rail, "rail: on again, with the badge of this moment", "12");
     await overview(phone);
     await says(phone, "phone: on again, with the badge of this moment", "12");
+
+    const left = await tapAndLeave(wide);
+    await says(wide, "sidebar: turned off, and the page left before the hub answered", "");
+    const status = await left.end;
+    check("leaving the page does not cancel the save", status === 200, status);
+    await says(phone, "phone: follows that too", "");
+    await wide.waitForTimeout(500);
+    await says(wide, "sidebar: still off after the answer", "");
+    await hub(wide, "PUT", "/api/v1/extensions/example-gateway/-/nav-badge", { enabled: true });
 
     // Dark, for the eye.
     const dark = await device({ width: 1440, height: 900, theme: "dark" });

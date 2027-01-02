@@ -207,14 +207,48 @@ describe("turning it off and on", () => {
     expect(nav()).toBe("Agenda 12, Open items 4");
     expect(toast).toHaveBeenCalledWith(t("settings-extensions.nav_badge_off_failed", { error: t("settings-configuration.error_invalid_document") }), "error");
   });
+});
 
-  it("settles in the sidebar even when the page was closed during the save, without a word about it", async () => {
+describe("when the owner leaves the page during the save, to look at the sidebar", () => {
+  const leave = async () => {
     await open();
     await tap();
     await open({ page: false });
     expect(nav()).toBe("Agenda, Open items 4");
-    await puts()[0].answer(500, { code: "internal", error: "Settings could not be written" });
+  };
+  const refuse = () => puts()[0].answer(500, { code: "internal", error: "Settings could not be written" });
+
+  it("still says that it failed, once, as the number comes back", async () => {
+    await leave();
+    await refuse();
     expect(nav()).toBe("Agenda 12, Open items 4");
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(toast).mock.calls[0][0]).toContain("未能关闭导航角标：");
+    expect(vi.mocked(toast).mock.calls[0][1]).toBe("error");
+  });
+
+  it("says nothing when it was saved, and the sidebar keeps the choice", async () => {
+    await leave();
+    server.places = places(true);
+    await puts()[0].answer(200, detail({ nav_badge: false }));
+    expect(nav()).toBe("Agenda, Open items 4");
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says that it failed once when the page was opened again meanwhile, whose switch goes back too", async () => {
+    await leave();
+    await open();
+    expect(isOn()).toBe(false);
+    await refuse();
+    expect(isOn()).toBe(true);
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing about it to another sign-in", async () => {
+    await leave();
+    localStorage.setItem("persona.token", "jd_other_account");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "persona.token" })); });
+    await refuse();
     expect(toast).not.toHaveBeenCalled();
   });
 });

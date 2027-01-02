@@ -204,9 +204,9 @@ node web/e2e/extension-nav-badge.mjs <loopback-web-origin> <artifact-directory> 
 Against an exclusively owned mock-backed web server, in English. An extension's **Show badge in navigation** is turned off in a
 wide window: its page's badge leaves the sidebar, the collapsed rail of a second window, a phone's drawer and **More**, drawn
 and spoken, without a reload; the page still opens, and neither a new badge nor a reload brings it back. Turned on again from
-the phone, all show the badge of that moment. `--fail` checks that the switch and the badge go back with an error, `--old-hub`
-that there is no switch and the badge counts as before. Light and dark screenshots of the navigation and the setting go to the
-artifact directory; a 180-second watchdog ends the run.
+the phone, all show the badge of that moment. `--fail` checks that the switch and the badge go back with an error, also when the
+owner left the page before the hub answered, `--old-hub` that there is no switch and the badge counts as before. Light and dark
+screenshots of the navigation and the setting go to the artifact directory; a 180-second watchdog ends the run.
 
 ## Sidebar heading spacing (#10637)
 

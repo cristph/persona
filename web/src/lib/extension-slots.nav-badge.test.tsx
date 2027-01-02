@@ -232,6 +232,20 @@ describe("a choice that is not saved", () => {
   });
 });
 
+describe("two failures in a row", () => {
+  it("show what the hub took before the second: its choice comes back until an event or a list settles it", async () => {
+    await choose(false)(true);
+    await last().fail();
+    const settle = choose(true);
+    expect(nav()).toBe(ON);
+    await settle(false);
+    expect(nav()).toBe(OFF);
+    expect(shownSwitch()).toBe("false");
+    agendaEvent("13", false);
+    expect(nav()).toBe("agenda 13, invites 2, open 4");
+  });
+});
+
 describe("while it is being saved", () => {
   it("is not flipped by events that repeat the old value, which cost no new list and no write", async () => {
     const settle = choose(false);

@@ -1041,7 +1041,8 @@ function ExtensionCapabilityResource({
 
   const toggleNavBadge = async (on: boolean) => {
     try {
-      await mutate("management", (client) => setExtensionNavBadge(id, on, client));
+      // the owner often leaves right away to look at the sidebar: a failure is told there too
+      await mutate("management", (client) => setExtensionNavBadge(id, on, client), true);
     } catch (error) {
       if (!isAbort(error)) toast(t(on ? "settings-extensions.nav_badge_on_failed" : "settings-extensions.nav_badge_off_failed", { error: errorText(error) }), "error");
     }

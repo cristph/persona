@@ -115,7 +115,8 @@ function undecided(choices: NavBadgeChoice[], events: BadgeEvent[]) {
 export function chooseNavBadge(manager: string, extension: string, on: boolean) {
   const bucket = bucketFor(manager);
   const choice: NavBadgeChoice = { extension, on };
-  draw(bucket, [...bucket.snapshot.choices.filter((c) => c.extension !== extension), choice]);
+  // Newest first, over an earlier one the hub took and nothing has settled: that one shows again when this one fails.
+  draw(bucket, [choice, ...bucket.snapshot.choices.filter((c) => c.extension !== extension || c.saved)]);
   return (saved: boolean) => {
     // safe mode reads no list: the page's details have the answer
     if (!saved || safeUiPage) return draw(bucket, bucket.snapshot.choices.filter((c) => c !== choice));
